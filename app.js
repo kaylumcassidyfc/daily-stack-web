@@ -2,6 +2,7 @@
 
 const SUPPORT_EMAIL = "dailystackgame@gmail.com";
 const MAX_SCORE = 2300;
+const PUZZLE_VERSION = "hard-rotation-v1";
 const COLORS = { movie: "#55e6b3", game: "#a271ff", music: "#ef5797", general: "#4ea8ff", books: "#ff8b45", fun: "#e9d45a" };
 const ICONS = { rank: "▥", peek: "▣", order: "➜", battle: "↕", recall: "⌕", quiz: "◆", text: "✎", clues: "✦", cipher: "⌁" };
 
@@ -140,6 +141,21 @@ const links = [
   ["Spring", ["A season", "Coiled metal", "A source of water"]], ["Mouse", ["A small mammal", "A computer device", "A quiet person"]]
 ].map(([answer, clues]) => ({ answer, clues }));
 
+const cipherPuzzles = [
+  ["PUZZLE", "A problem designed to test ingenuity.", "Mind games"],
+  ["PLANET", "A world orbiting a star.", "Space"],
+  ["BRIDGE", "A structure that connects two sides.", "Things"],
+  ["CIPHER", "A coded system that hides a message.", "Codes"],
+  ["RHYTHM", "A repeated pattern of sound or movement.", "Music"],
+  ["MOSAIC", "A picture assembled from many small pieces.", "Art"],
+  ["VOYAGE", "A long journey, especially by sea or space.", "Travel"],
+  ["FOSSIL", "Preserved evidence of ancient life.", "Science"],
+  ["SUMMIT", "The highest point of a mountain.", "Geography"],
+  ["NEBULA", "A vast cloud of gas and dust among the stars.", "Space"],
+  ["RIDDLE", "A question phrased to require clever solving.", "Wordplay"],
+  ["QUARTZ", "A hard crystal common in clocks and rocks.", "Minerals"]
+].map(([answer, prompt, hint]) => ({ answer, prompt, hint }));
+
 const PACKS = [
   { id: "movie", title: "Movie Dailies", subtitle: "Five games, one movie score", color: COLORS.movie, games: [
     { id: "movie-rank", title: "Box Office Blitz", short: "BOX", subtitle: "Rank five worldwide grosses", type: "rank", data: movieCatalog },
@@ -164,11 +180,7 @@ const PACKS = [
     { id: "world-window", title: "World Window", short: "WORLD", subtitle: "Guess a country from a photo", type: "peek", data: worldPhotos, roundImage: true },
     { id: "flag-finder", title: "Flag Finder", short: "FLAGS", subtitle: "Name four flags", type: "text", data: flags },
     { id: "triple-link", title: "Triple Link", short: "LINK", subtitle: "Find what three clues connect", type: "clues", data: links },
-    { id: "cipher-six", title: "Cipher Six", short: "CIPHER", subtitle: "Crack a six-letter answer", type: "cipher", data: [
-      { answer: "PUZZLE", prompt: "A problem designed to test ingenuity.", hint: "Mind games" },
-      { answer: "PLANET", prompt: "A world orbiting a star.", hint: "Space" },
-      { answer: "BRIDGE", prompt: "A structure that connects two sides.", hint: "Things" }
-    ] }
+    { id: "cipher-six", title: "Cipher Six", short: "CIPHER", subtitle: "Crack a six-letter answer", type: "cipher", data: cipherPuzzles }
   ]},
   { id: "books", title: "Book Dailies", subtitle: "Stories, characters and shelves", color: COLORS.books, games: [
     { id: "passage-hunt", title: "Passage Hunt", short: "PASSAGE", subtitle: "Name books from paraphrased scenes", type: "text", data: passages },
@@ -196,10 +208,10 @@ let deferredInstall = null;
 function localDateKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+function calendarDayNumber(date = new Date()) { return Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000); }
 function hash(text) { let h = 2166136261; for (const char of text) { h ^= char.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function seeded(key) { let x = hash(key) || 1; return () => ((x = Math.imul(1664525, x) + 1013904223 >>> 0) / 4294967296); }
 function shuffle(values, key) { const out = [...values], rand = seeded(key); for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } return out; }
-function pick(values, key) { return values[hash(key) % values.length]; }
 function esc(value) { return String(value).replace(/[&<>'"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", "'":"&#39;", '"':"&quot;" }[c])); }
 function norm(value) { return String(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
 function isAnswer(value, answer) { return norm(value) === norm(answer); }
@@ -210,9 +222,19 @@ function loadState() {
 }
 let state = loadState();
 function saveState() { localStorage.setItem("daily-stack-web-v1", JSON.stringify(state)); }
-function dayRecord(key = localDateKey()) { return state.days[key] || (state.days[key] = { scores: {}, completedAt: null }); }
+function dayRecord(key = localDateKey()) {
+  let record = state.days[key];
+  if (!record || (key === localDateKey() && record.puzzleVersion !== PUZZLE_VERSION)) {
+    record = { scores: {}, reveals: {}, completedAt: null, puzzleVersion: PUZZLE_VERSION };
+    state.days[key] = record;
+    saveState();
+  }
+  record.scores ||= {};
+  record.reveals ||= {};
+  return record;
+}
 function todayScore() { return Object.values(dayRecord().scores).reduce((a, b) => a + b, 0); }
-function difficulty() { return ["Easy", "Tricky", "Hard"][hash(`${localDateKey()}-difficulty`) % 3]; }
+function difficulty() { return "Hard"; }
 function packScore(pack) { return pack.games.reduce((sum, game) => sum + (dayRecord().scores[game.id] ?? 0), 0); }
 function completedCount() { return Object.keys(dayRecord().scores).length; }
 function streak() {
@@ -290,7 +312,7 @@ function renderSettings() {
   main.innerHTML = `<h1 class="page-title">Settings</h1>
     <section class="panel"><h2>Appearance</h2><div class="setting-row"><span>Theme</span><select id="appearance"><option value="auto">Auto</option><option value="light">Day</option><option value="dark">Night</option></select></div></section>
     <section class="panel"><h2>Install Daily Stack</h2><p>Add the web app to your Home Screen for a full-screen app experience and offline access.</p><div class="button-row"><button id="install-app" class="primary-button" type="button">Install app</button></div></section>
-    <section class="panel"><h2>Daily refresh</h2><div class="setting-row"><span>New dailies in</span><strong data-countdown>${countdown()}</strong></div><div class="setting-row"><span>Next refresh</span><strong>${nextMidnight().toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</strong></div><p>Everyone gets a deterministic challenge for their local calendar day. Progress stays in this browser.</p></section>
+    <section class="panel"><h2>Daily refresh</h2><div class="setting-row"><span>New dailies in</span><strong data-countdown>${countdown()}</strong></div><div class="setting-row"><span>Next refresh</span><strong>${nextMidnight().toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</strong></div><p>Everyone gets the same challenge for their local calendar day. Each game rotates through every available puzzle before using one again. Progress stays in this browser.</p></section>
     <section class="panel"><h2>Support & Contact</h2><p>Email <strong>${SUPPORT_EMAIL}</strong>. Your mail app opens a draft; nothing sends automatically.</p><div class="support-links">
       <a href="${mail("Daily Stack Web bug report", `Page or game:\nWhat happened:\nSteps to reproduce:\nBrowser: ${navigator.userAgent}`)}">🐞 Report a bug</a>
       <a href="${mail("Daily Stack feature suggestion", "My idea:\n\nWhy it would be fun:")}">💡 Suggest a game or feature</a>
@@ -321,6 +343,37 @@ function startGame(game) {
   const renderers = { rank: renderRank, order: renderOrder, battle: renderBattle, peek: renderPeek, quiz: renderQuiz, text: renderTextRounds, clues: renderClues, recall: renderRecall, cipher: renderCipher };
   renderers[game.type](game);
 }
+function revealForGame(game) {
+  if (game.type === "rank" || game.type === "order") {
+    const ascending = game.type === "order";
+    const items = dailySlice(game.data, game.type === "rank" ? 5 : 4, game, "items")
+      .sort((a, b) => ascending ? a.value - b.value : b.value - a.value);
+    return { heading: `Correct order — ${ascending ? "earliest to latest" : "highest to lowest"}`, items: items.map(item => item.label) };
+  }
+  if (game.type === "battle") {
+    const pool = dailySlice(game.data, 8, game, "battle"), items = [];
+    for (let index = 0; index < pool.length; index += 2) {
+      const first = pool[index], second = pool[index + 1];
+      if (!second) continue;
+      const winner = first.value >= second.value ? first : second;
+      items.push(`${winner.label} (${winner.value}) beat ${winner === first ? second.label : first.label} (${winner === first ? second.value : first.value})`);
+    }
+    return { heading: "Higher choices", items };
+  }
+  if (game.type === "peek") return { heading: "Correct answer", items: [dailyPick(game.data, game, "peek").answer] };
+  if (game.type === "quiz") return { heading: "Round answers", items: dailySlice(game.data, 4, game, "rounds").map(item => item.answer) };
+  if (game.type === "text") return { heading: "Round answers", items: dailySlice(game.data, 4, game, "text").map(item => item.answer) };
+  if (game.type === "clues") return { heading: "Round answers", items: dailySlice(game.data, 4, game, "clues").map(item => item.answer) };
+  if (game.type === "recall") return { heading: "Mystery five", items: dailySlice(game.data, 5, game, "recall").map(item => item.label) };
+  if (game.type === "cipher") return { heading: "Correct answer", items: [dailyPick(game.data, game, "cipher").answer] };
+  return { heading: "Answer", items: [] };
+}
+function giveUpGame(game) {
+  const record = dayRecord();
+  record.reveals[game.id] = revealForGame(game);
+  saveState();
+  finishGame(game, 0);
+}
 function finishGame(game, score) {
   score = Math.max(0, Math.min(100, Math.round(score)));
   if (!(game.id in dayRecord().scores)) { dayRecord().scores[game.id] = score; dayRecord().completedAt = new Date().toISOString(); saveState(); }
@@ -328,12 +381,25 @@ function finishGame(game, score) {
   renderCompleted(game, score);
 }
 function renderCompleted(game, score) {
-  gameContent.innerHTML = gameShell(game, `<section class="complete-card"><p class="eyebrow">Daily complete</p><strong class="big-score">${score}</strong><p>points out of 100</p><div class="button-row"><button class="primary-button share-result" type="button">Share result</button><button class="secondary-button" type="button" data-close>Back to today</button></div></section>`);
+  const reveal = dayRecord().reveals[game.id];
+  const revealMarkup = reveal ? `<section class="answer-reveal"><p class="eyebrow">Given up — answers revealed</p><h2>${esc(reveal.heading)}</h2><ol>${reveal.items.map(item => `<li>${esc(item)}</li>`).join("")}</ol></section>` : "";
+  gameContent.innerHTML = gameShell(game, `<section class="complete-card"><p class="eyebrow">Daily complete</p><strong class="big-score">${score}</strong><p>points out of 100</p>${revealMarkup}<div class="button-row"><button class="primary-button share-result" type="button">Share result</button><button class="secondary-button" type="button" data-close>Back to today</button></div></section>`);
   gameContent.querySelector(".share-result").addEventListener("click", () => shareResult(game, score));
   gameContent.querySelector("[data-close]").addEventListener("click", closeGame);
 }
 
-function dailySlice(data, count, game, suffix = "") { return shuffle(data, `${localDateKey()}-${game.id}-${suffix}`).slice(0, Math.min(count, data.length)); }
+function rotationItem(data, position, game, suffix = "") {
+  if (!data.length) return undefined;
+  const order = shuffle(data, `${game.id}-${suffix}-${PUZZLE_VERSION}`);
+  const index = ((position % data.length) + data.length) % data.length;
+  return order[index];
+}
+function dailySlice(data, count, game, suffix = "", date = new Date()) {
+  const take = Math.min(count, data.length);
+  const start = calendarDayNumber(date) * take;
+  return Array.from({ length: take }, (_, index) => rotationItem(data, start + index, game, suffix));
+}
+function dailyPick(data, game, suffix = "", date = new Date()) { return dailySlice(data, 1, game, suffix, date)[0]; }
 function move(items, from, delta) { const to = from + delta; if (to < 0 || to >= items.length) return; [items[from], items[to]] = [items[to], items[from]]; }
 function renderRank(game) { renderOrdering(game, false); }
 function renderOrder(game) { renderOrdering(game, true); }
@@ -362,7 +428,7 @@ function renderBattle(game) {
 }
 
 function renderPeek(game) {
-  const puzzle = pick(game.data, `${localDateKey()}-${game.id}`), level = difficulty(), initial = level === "Easy" ? 15 : level === "Tricky" ? 9 : 6;
+  const puzzle = dailyPick(game.data, game, "peek"), level = difficulty(), initial = level === "Easy" ? 15 : level === "Tricky" ? 9 : 6;
   let revealed = initial, score = 100, attempts = 0, hintShown = false;
   const tileOrder = shuffle([...Array(81).keys()], `${localDateKey()}-${game.id}-tiles`);
   const suggestions = [...new Set([...game.data.map(x => x.answer), ...moviePeeks.map(x=>x.answer), ...gamePeeks.map(x=>x.answer), ...albums.map(x=>x.answer)])].sort();
@@ -434,8 +500,25 @@ function renderRecall(game) {
 }
 
 function renderCipher(game) {
-  const item=pick(game.data,`${localDateKey()}-${game.id}`); let attempts=0, hints=0;
-  const draw=feedback=>{ if(attempts>=5)return finishGame(game,0); gameContent.innerHTML=gameShell(game,`<div class="game-meta"><div><strong>${attempts}/5</strong><span>Checks</span></div><div><strong>${hints}</strong><span>Hints</span></div><div><strong>${Math.max(0,100-attempts*15-hints*10)}</strong><span>Available</span></div></div><section class="prompt-card"><span class="round-status">Six letters</span><h2>${esc(item.prompt)}</h2><div class="sequence">${[0,1,2,3,4,5].map((_,i)=>`<span>${hints>i?esc(item.answer[i]):"•"}</span>`).join("")}</div><form class="answer-form"><input maxlength="6" minlength="6" autocomplete="off" placeholder="Six-letter answer"><button class="primary-button" type="submit">Check</button></form><div class="button-row"><button class="secondary-button" type="button" data-hint>Reveal a letter −10</button></div><p class="hint">Category: ${esc(item.hint)}</p><p class="feedback ${feedback?"bad":""}">${feedback||"You have five checks."}</p></section>`); gameContent.querySelector("form").onsubmit=e=>{e.preventDefault();const value=e.currentTarget.querySelector("input").value;if(value.length!==6)return toast("Enter exactly six letters");attempts++;if(isAnswer(value,item.answer))finishGame(game,Math.max(40,100-(attempts-1)*15-hints*10));else draw(`“${value}” does not unlock it.`);};gameContent.querySelector("[data-hint]").onclick=()=>{hints=Math.min(6,hints+1);draw();};};draw();
+  const item = dailyPick(game.data, game, "cipher");
+  let attempts = 0, hints = 0;
+  const draw = feedback => {
+    if (attempts >= 5) return finishGame(game, 0);
+    gameContent.innerHTML = gameShell(game, `<div class="game-meta"><div><strong>${attempts}/5</strong><span>Checks</span></div><div><strong>${hints}</strong><span>Hints</span></div><div><strong>${Math.max(0,100-attempts*15-hints*10)}</strong><span>Available</span></div></div><section class="prompt-card"><span class="round-status">Six letters · Hard</span><h2>${esc(item.prompt)}</h2><div class="sequence" aria-label="${hints} of 6 letters revealed">${[0,1,2,3,4,5].map((_,i)=>`<span>${hints>i?esc(item.answer[i]):"•"}</span>`).join("")}</div><form class="answer-form"><input maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" aria-label="Six-letter answer" placeholder="Enter six letters"><button class="primary-button" type="submit">Check</button></form><div class="button-row"><button class="secondary-button" type="button" data-hint ${hints >= 6 ? "disabled" : ""}>Reveal next letter −10</button></div><p class="hint">Category: ${esc(item.hint)}</p><p class="feedback ${feedback ? "bad" : ""}">${feedback || "Five checks. Uppercase or lowercase both work."}</p></section>`);
+    const input = gameContent.querySelector("input");
+    gameContent.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      const value = input.value.trim();
+      const letters = norm(value).replace(/\s/g, "");
+      if (letters.length !== 6) return draw("Enter exactly six letters before checking.");
+      attempts++;
+      if (isAnswer(letters, item.answer)) finishGame(game, Math.max(10, 100 - (attempts - 1) * 15 - hints * 10));
+      else draw(`“${value}” does not unlock it.`);
+    };
+    gameContent.querySelector("[data-hint]").onclick = () => { hints = Math.min(6, hints + 1); draw(); };
+    input.focus({ preventScroll: true });
+  };
+  draw();
 }
 
 async function shareResult(game, score) {
@@ -447,7 +530,7 @@ async function installApp(){ if(deferredInstall){deferredInstall.prompt();await 
 
 document.querySelector("#theme-toggle").addEventListener("click",cycleTheme);
 document.querySelector("#close-game").addEventListener("click",closeGame);
-document.querySelector("#give-up").addEventListener("click",()=>{if(activeGame&&confirm(`Give up ${activeGame.title}? This records 0 points for today.`))finishGame(activeGame,0);});
+document.querySelector("#give-up").addEventListener("click",()=>{if(activeGame&&confirm(`Give up ${activeGame.title}? This records 0 points and reveals today’s answer.`))giveUpGame(activeGame);});
 dialog.addEventListener("cancel",event=>{event.preventDefault();closeGame();});
 window.addEventListener("hashchange",render);
 window.addEventListener("beforeinstallprompt",event=>{event.preventDefault();deferredInstall=event;});

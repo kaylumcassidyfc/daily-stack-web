@@ -185,6 +185,9 @@ a { color: inherit; }
 .recall-item.found { color: var(--mint); }
 .complete-card { text-align: center; padding: 25px; border: 1px solid var(--border); border-radius: 24px; background: var(--surface); }
 .complete-card .big-score { display: block; margin: 10px 0; color: var(--mint); font-size: 64px; line-height: 1; }
+.answer-reveal { margin: 22px 0; padding: 18px; border: 1px solid color-mix(in srgb, var(--orange) 45%, var(--border)); border-radius: 18px; background: var(--surface-2); text-align: left; }
+.answer-reveal h2 { margin: 6px 0 10px; font-size: 18px; }
+.answer-reveal ol { display: grid; gap: 8px; margin: 0; padding-left: 24px; color: var(--text); font-weight: 750; }
 .share-result { width: 100%; }
 .toast { position: fixed; z-index: 100; left: 50%; bottom: calc(110px + var(--safe-bottom)); max-width: calc(100% - 36px); padding: 11px 16px; border-radius: 99px; background: var(--text); color: var(--bg); font-weight: 800; opacity: 0; transform: translate(-50%, 12px); pointer-events: none; transition: .2s ease; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }

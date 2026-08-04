@@ -1,4 +1,4 @@
-const CACHE = "daily-stack-v5";
+const CACHE = "daily-stack-v6";
 const CORE = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
