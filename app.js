@@ -369,6 +369,19 @@ function renderPeek(game) {
   const draw = feedback => {
     gameContent.innerHTML = gameShell(game, `<div class="game-meta"><div><strong>${revealed}/81</strong><span>Visible</span></div><div><strong>${attempts}</strong><span>Guesses</span></div><div><strong>${score}</strong><span>Points</span></div></div><section class="prompt-card"><span class="round-status">9 × 9 reveal</span><div class="peek-board" style="${game.roundImage ? "aspect-ratio:1/1;border-radius:50%;" : ""}"><img src="${esc(puzzle.image)}" alt="Partially hidden ${game.title.toLowerCase()} artwork"><div class="peek-grid">${tileOrder.map(rank => `<i class="peek-tile ${rank < revealed ? "open" : ""}"></i>`).join("")}</div></div><form class="answer-form"><input list="peek-options" autocomplete="off" placeholder="Type your answer" aria-label="Your answer"><datalist id="peek-options">${suggestions.map(x=>`<option value="${esc(x)}">`).join("")}</datalist><button class="primary-button" type="submit">Guess</button></form><div class="button-row"><button class="secondary-button" type="button" data-reveal>Reveal more −5</button><button class="secondary-button" type="button" data-hint>${hintShown ? "Hint shown" : "Written hint −10"}</button></div>${hintShown ? `<p class="hint">💡 ${esc(puzzle.hint)}</p>` : ""}<p class="feedback ${feedback?.good ? "good" : feedback ? "bad" : ""}">${feedback?.text || "Every valid typed guess can be submitted—the suggestions only help spelling."}</p></section>`);
     const form = gameContent.querySelector("form"); form.onsubmit = event => { event.preventDefault(); const value = form.querySelector("input").value; if (!value.trim()) return; attempts++; if (isAnswer(value, puzzle.answer)) finishGame(game, score); else { score = Math.max(10, score - 10); draw({ text: `“${value}” is not today’s answer.`, good:false }); } };
+    const artwork = gameContent.querySelector(".peek-board img");
+    const handleArtworkError = () => {
+      gameContent.querySelector(".peek-board").classList.add("image-error");
+      if (!hintShown) {
+        hintShown = true;
+        const hint = document.createElement("p");
+        hint.className = "hint";
+        hint.textContent = `💡 ${puzzle.hint}`;
+        gameContent.querySelector(".button-row").after(hint);
+      }
+    };
+    artwork.addEventListener("error", handleArtworkError, { once: true });
+    if (artwork.complete && artwork.naturalWidth === 0) handleArtworkError();
     gameContent.querySelector("[data-reveal]").onclick = () => { revealed = Math.min(81, revealed + 9); score = Math.max(10, score - 5); draw(); };
     gameContent.querySelector("[data-hint]").onclick = () => { if (!hintShown) { hintShown = true; score = Math.max(10, score - 10); draw(); } };
   }; draw();
@@ -440,7 +453,23 @@ window.addEventListener("hashchange",render);
 window.addEventListener("beforeinstallprompt",event=>{event.preventDefault();deferredInstall=event;});
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(state.appearance==="auto")applyTheme();});
 setInterval(()=>{document.querySelectorAll("[data-countdown]").forEach(el=>el.textContent=countdown());if(document.body.dataset.day!==localDateKey()){document.body.dataset.day=localDateKey();render();}},60000);
-if("serviceWorker" in navigator) window.addEventListener("load",()=>navigator.serviceWorker.register("service-worker.js"));
+if ("serviceWorker" in navigator) {
+  const hadServiceWorkerController = Boolean(navigator.serviceWorker.controller);
+  window.addEventListener("load", async () => {
+    try {
+      const registration = await navigator.serviceWorker.register("service-worker.js");
+      registration.update();
+      setTimeout(() => sessionStorage.removeItem("daily-stack-update-reloaded"), 10000);
+    } catch {
+      // The app still works online when private browsing blocks service workers.
+    }
+  });
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadServiceWorkerController || sessionStorage.getItem("daily-stack-update-reloaded")) return;
+    sessionStorage.setItem("daily-stack-update-reloaded", "1");
+    location.reload();
+  });
+}
 
 document.body.dataset.day=localDateKey();applyTheme();render();
 setTimeout(()=>{document.querySelector("#app").hidden=false;requestAnimationFrame(()=>document.querySelector("#loading").classList.add("done"));},650);

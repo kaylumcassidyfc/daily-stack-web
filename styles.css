@@ -78,7 +78,7 @@ a { color: inherit; }
 .brand > span { display: grid; }
 .brand strong { font-size: 18px; letter-spacing: .04em; }
 .brand small { color: var(--muted); }
-.icon-button { display: grid; place-items: center; min-width: 46px; min-height: 46px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); font-size: 23px; cursor: pointer; }
+.icon-button { display: grid; place-items: center; width: 46px; min-width: 46px; height: 46px; min-height: 46px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); font-size: 23px; cursor: pointer; }
 
 .hero { position: relative; overflow: hidden; margin-top: 10px; padding: 26px; border-radius: 30px; background: linear-gradient(135deg, #5531b5, #38266d); color: #fff; box-shadow: var(--shadow); }
 .hero::after { content: ""; position: absolute; width: 230px; height: 230px; right: -55px; top: -100px; border-radius: 50%; background: rgba(255,255,255,.08); }
@@ -173,9 +173,10 @@ a { color: inherit; }
 .rank-controls button { width: 36px; height: 36px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); cursor: pointer; }
 .peek-board { position: relative; overflow: hidden; aspect-ratio: 4 / 5; max-height: 460px; margin: 15px auto; border-radius: 22px; background: linear-gradient(135deg, #332c55, #17182a); }
 .peek-board img { width: 100%; height: 100%; object-fit: cover; }
-.peek-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr); gap: 1px; background: var(--border); }
+.peek-grid { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr); gap: 1px; background: transparent; }
 .peek-tile { background: #24283c; transition: opacity .3s ease; }
 .peek-tile.open { opacity: 0; }
+.peek-board.image-error::after { content: "Artwork could not load. Your written hint is free."; position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; padding: 28px; background: linear-gradient(135deg, #332c55, #17182a); color: #fff; text-align: center; font-weight: 800; }
 .round-status { color: var(--purple); font-size: 13px; font-weight: 900; letter-spacing: .12em; text-transform: uppercase; }
 .sequence { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 16px 0; }
 .sequence span { min-width: 46px; padding: 12px; border-radius: 12px; background: var(--surface-2); text-align: center; font-size: 19px; font-weight: 800; }

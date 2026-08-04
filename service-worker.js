@@ -1,4 +1,4 @@
-const CACHE = "daily-stack-v3";
+const CACHE = "daily-stack-v5";
 const CORE = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
@@ -18,13 +18,21 @@ self.addEventListener("fetch", event => {
     event.respondWith(fetch(event.request));
     return;
   }
+
+  // Prefer fresh same-origin files so an installed iPhone app cannot remain
+  // pinned to an older broken build. The cache remains the offline fallback.
   event.respondWith(
-    caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
+    fetch(event.request).then(response => {
       if (response.ok) {
         const copy = response.clone();
         caches.open(CACHE).then(cache => cache.put(event.request, copy));
       }
       return response;
-    }).catch(() => event.request.mode === "navigate" ? caches.match("./index.html") : Response.error()))
+    }).catch(async () => {
+      const cached = await caches.match(event.request);
+      if (cached) return cached;
+      if (event.request.mode === "navigate") return caches.match("./index.html");
+      return Response.error();
+    })
   );
 });
