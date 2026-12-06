@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://kaylumcassidyfc.github.io/daily-stack-web/sitemap.xml

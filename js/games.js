@@ -1,9 +1,9 @@
 // The game library: 30 games built on 11 engines. Each game's build() turns a
 // seeded random generator into one puzzle, so a date always gives the same
 // puzzle to every player while the next day is completely different.
-import { $, $$, esc, rng, int, pick, shuffle, sample, judge, suggestions, speedPoints, timer, sfx, clamp } from "./util.js";
+import { $, $$, esc, rng, int, pick, shuffle, sample, judge, suggestions, speedPoints, timer, sfx, clamp, dayNumber } from "./util.js";
 import * as D from "./data.js";
-import { POSTERS, ALBUMS, LANDMARKS } from "./art.js";
+import { POSTERS, ALBUMS, LANDMARKS, COVERS } from "./art.js";
 
 export const CATEGORIES = [
   { id: "world", name: "World", color: "#18c29c" },
@@ -20,20 +20,52 @@ export const CATEGORY = Object.fromEntries(CATEGORIES.map(c => [c.id, c]));
 const flag = (iso, w = 160) => `https://flagcdn.com/w${w}/${iso.toLowerCase()}.png`;
 const COUNTRY_BY_NAME = Object.fromEntries(D.COUNTRIES.map(c => [c.name, c]));
 const aliasesFor = name => D.COUNTRY_ALIASES[name.toLowerCase()] || [];
-const fmtPop = v => v >= 1000 ? `${(v / 1000).toFixed(2)}bn` : v >= 10 ? `${Math.round(v)}m` : v >= 1 ? `${v.toFixed(1)}m` : `${Math.round(v * 1000)}k`;
-const fmtArea = v => v >= 1000 ? `${(v / 1000).toFixed(2)}m km²` : v >= 1 ? `${Math.round(v)}k km²` : `${Math.round(v * 1000)} km²`;
+const fmtPop = v => v >= 1000 ? `${(v / 1000).toFixed(2)}bn` : v >= 10 ? `${Math.round(v)}m` : v >= 1 ? `${v.toFixed(1)}m` : v >= 0.01 ? `${Math.round(v * 1000)}k` : `${Math.round(v * 1e6)}`;
+const fmtArea = v => v >= 1000 ? `${(v / 1000).toFixed(2)}m km²` : v >= 1 ? `${Math.round(v)}k km²` : v >= 0.01 ? `${Math.round(v * 1000)} km²` : `${+(v * 1000).toFixed(2)} km²`;
 const fmtLat = v => `${Math.abs(v)}°${v >= 0 ? "N" : "S"}`;
 const fmtGross = v => v >= 1000 ? `$${(v / 1000).toFixed(2)}bn` : `$${Math.round(v)}m`;
 
-// Pick items whose sort key values are all different (and optionally well separated).
-function distinctBy(r, list, n, key, gap = 0) {
-  for (let tries = 0; tries < 400; tries++) {
-    const chosen = sample(r, list, n);
-    const values = chosen.map(key).sort((a, b) => a - b);
-    if (values.every((v, i) => i === 0 || v - values[i - 1] > gap)) return chosen;
-  }
-  return sample(r, list, n);
+// ---------- the deck: nothing repeats until a pool has been used up ----------
+// Each game deals its items from a shuffled deck of the whole pool, picking up
+// where its last appearance left off. An item only comes back once every other
+// item in the pool has had a turn. When the deck is reshuffled, the items that
+// closed the old deck are moved away from the start of the new one.
+export function deckOrder(seed, size, round) {
+  const ids = [...Array(size).keys()];
+  const raw = k => shuffle(rng(`deck|${seed}|${k}`), ids);
+  const order = raw(round), guard = Math.floor(size / 3);
+  if (guard < 1) return order;
+  const recent = new Set(raw(round - 1).slice(size - guard));
+  const fresh = order.filter(i => !recent.has(i)), held = order.filter(i => recent.has(i));
+  const at = Math.ceil(fresh.length / 2);
+  return [...fresh.slice(0, at), ...held, ...fresh.slice(at)];
 }
+// n counts this game's appearances (one per lineup cycle), so consecutive
+// appearances take consecutive slices of the deck. stride = how far the deck
+// moves on per appearance (for speed rounds, about how many items a player sees).
+function dealer(gameId, n) {
+  return (pool, count, { slot = "", stride = count } = {}) => {
+    const size = pool.length, want = Math.min(count, size), orders = new Map(), seen = new Set(), out = [];
+    let pos = n * stride;
+    while (out.length < want) {
+      const round = Math.floor(pos / size);
+      if (!orders.has(round)) orders.set(round, deckOrder(`${gameId}${slot}`, size, round));
+      const i = orders.get(round)[pos % size]; pos++;
+      if (!seen.has(i)) { seen.add(i); out.push(pool[i]); }
+    }
+    return out;
+  };
+}
+// Take items in deck order, skipping any that clash with one already chosen
+// (same year, too-close box office...). Tops up from the whole pool if needed.
+function spread(r, fresh, pool, n, key, ok) {
+  const chosen = [];
+  const fits = x => !chosen.includes(x) && chosen.every(c => ok(key(c), key(x)));
+  for (const x of fresh) if (chosen.length < n && fits(x)) chosen.push(x);
+  for (const x of shuffle(r, pool)) if (chosen.length < n && fits(x)) chosen.push(x);
+  return chosen;
+}
+const yearsApart = gap => (a, b) => Math.abs(a - b) > gap;
 function scrambledOrder(r, items, key, asc) {
   const sorted = [...items].sort((a, b) => asc ? key(a) - key(b) : key(b) - key(a));
   let order = shuffle(r, items);
@@ -42,12 +74,12 @@ function scrambledOrder(r, items, key, asc) {
 }
 
 // Duel pairs that get closer (harder) as the rounds go on.
-function duelRounds(r, pool, count, valueOf, closeness, build) {
+function duelRounds(r, pool, count, valueOf, closeness, build, fresh = pool) {
   const used = new Set(), rounds = [];
   for (let i = 0; i < count; i++) {
     const band = i < 2 ? "easy" : i < 4 ? "medium" : "hard";
     for (let tries = 0; tries < 600; tries++) {
-      const [a, b] = sample(r, pool, 2);
+      const [a, b] = sample(r, tries < 300 ? fresh : pool, 2);
       if (used.has(a) || used.has(b)) continue;
       if (!closeness(valueOf(a), valueOf(b), tries > 400 ? "any" : band)) continue;
       used.add(a); used.add(b); rounds.push(build(a, b)); break;
@@ -68,15 +100,17 @@ const GAMES = [
   // ---------------- World ----------------
   { id: "globe-duel", title: "Globe Duel", cat: "world", engine: "duel", tagline: "Bigger, busier or further north?",
     how: "Six head-to-heads between countries. Pick the winner before the clock runs out — faster picks score more.",
-    build(r) {
+    build(r, deal) {
       const kinds = shuffle(r, ["pop", "pop", "area", "area", "north", "north"]);
       const rounds = [];
       const used = new Set();
+      const fresh = deal(D.COUNTRIES, 24);
       kinds.forEach((kind, i) => {
         const band = i < 2 ? "easy" : i < 4 ? "medium" : "hard";
         const pool = D.COUNTRIES.filter(c => kind !== "north" || c.capital);
+        const near = fresh.filter(c => kind !== "north" || c.capital);
         for (let tries = 0; tries < 600; tries++) {
-          const [a, b] = sample(r, pool, 2);
+          const [a, b] = sample(r, tries < 300 ? near : pool, 2);
           if (used.has(a.name) || used.has(b.name)) continue;
           if (kind === "north") {
             const gap = Math.abs(a.lat - b.lat);
@@ -99,9 +133,9 @@ const GAMES = [
     } },
   { id: "capital-rush", title: "Capital Rush", cat: "world", engine: "sprint", tagline: "45 seconds of capital cities",
     how: "Name as many capitals as you can in 45 seconds. Three in a row starts a combo worth extra points.",
-    build(r) {
+    build(r, deal) {
       const pool = D.COUNTRIES.filter(c => c.capital);
-      return { seconds: 45, items: shuffle(r, pool).map(c => {
+      return { seconds: 45, items: deal(pool, pool.length, { stride: 18 }).map(c => {
         const near = pool.filter(o => o !== c && o.continent === c.continent);
         const wrong = sample(r, near.length >= 3 ? near : pool.filter(o => o !== c), 3);
         return { ask: "Capital of", text: c.name, img: flag(c.iso), choices: shuffle(r, [c.capital, ...wrong.map(o => o.capital)]), answer: c.capital };
@@ -109,8 +143,8 @@ const GAMES = [
     } },
   { id: "flag-frenzy", title: "Flag Frenzy", cat: "world", engine: "sprint", tagline: "Name the flag, fast",
     how: "Flags flash up for 45 seconds. Pick the country — neighbours make the wrong answers tricky.",
-    build(r) {
-      return { seconds: 45, items: shuffle(r, D.COUNTRIES).map(c => {
+    build(r, deal) {
+      return { seconds: 45, items: deal(D.COUNTRIES, D.COUNTRIES.length, { stride: 18 }).map(c => {
         const near = D.COUNTRIES.filter(o => o !== c && o.continent === c.continent);
         const wrong = sample(r, near, 3);
         return { ask: "Whose flag?", img: flag(c.iso, 320), big: true, choices: shuffle(r, [c.name, ...wrong.map(o => o.name)]), answer: c.name };
@@ -118,8 +152,8 @@ const GAMES = [
     } },
   { id: "world-window", title: "World Window", cat: "world", engine: "peek", tagline: "Which country is this?",
     how: "A photo uncovers itself tile by tile. Name the country as early as you can — every new tile costs points.",
-    build(r) {
-      const spot = pick(r, LANDMARKS);
+    build(r, deal) {
+      const [spot] = deal(LANDMARKS, 1);
       const country = COUNTRY_BY_NAME[spot.country];
       return { image: spot.image, answer: spot.country, aliases: aliasesFor(spot.country), hint: `${country?.continent || "Somewhere on Earth"} · ${spot.country.length} letters`,
         options: D.COUNTRIES.map(c => c.name), round: true, reveal: `${spot.name}, ${spot.country}`, credit: spot.credit };
@@ -128,35 +162,31 @@ const GAMES = [
   // ---------------- Film ----------------
   { id: "box-office-bet", title: "Box Office Bet", cat: "film", engine: "duel", tagline: "Which film made more?",
     how: "Six film face-offs. Pick the bigger worldwide box office. They get closer as you go.",
-    build(r) {
+    build(r, deal) {
       const pool = D.FILMS.filter(f => f.gross);
       return { seconds: 10, rounds: duelRounds(r, pool, 6, f => f.gross, ratioBand(1.1, 1.35, 2), (a, b) => ({
         prompt: "Bigger worldwide box office?",
         items: [a, b].map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross) }))
-      })) };
+      }), deal(pool, 24)) };
     } },
   { id: "release-run", title: "Release Run", cat: "film", engine: "sort", tagline: "Oldest film first",
     how: "Drag five films into release order, oldest at the top. Close counts: every correctly ordered pair scores.",
-    build(r) {
-      const items = distinctBy(r, D.FILMS, 5, f => f.year).map(f => ({ label: f.title, value: f.year, display: String(f.year) }));
+    build(r, deal) {
+      const items = spread(r, deal(D.FILMS, 8), D.FILMS, 5, f => f.year, yearsApart(0)).map(f => ({ label: f.title, value: f.year, display: String(f.year) }));
       return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
     } },
   { id: "poster-peek", title: "Poster Peek", cat: "film", engine: "peek", tagline: "Guess the hidden poster",
     how: "A film poster uncovers itself tile by tile. Type the film — the sooner you get it, the more you score.",
-    build(r) {
-      const film = pick(r, POSTERS);
-      return { image: film.image, answer: film.title, aliases: film.aliases || [], hint: `Released ${film.year}`, options: D.FILMS.map(f => f.title), reveal: `${film.title} (${film.year})` };
+    build(r, deal) {
+      const [film] = deal(POSTERS, 1);
+      const plain = film.title.replace(/\s*\(\d{4}\)$/, ""); // "The Lion King (2019)" also accepts "The Lion King"
+      return { image: film.image, answer: film.title, aliases: [...(film.aliases || []), plain], hint: `Released ${film.year}`, options: D.FILMS.map(f => f.title), square: film.square, reveal: `${plain} (${film.year})` };
     } },
   { id: "box-office-blitz", title: "Box Office Blitz", cat: "film", engine: "sort", tagline: "Rank five blockbusters",
     how: "Rank five films by worldwide box office, biggest at the top.",
-    build(r) {
+    build(r, deal) {
       const pool = D.FILMS.filter(f => f.gross);
-      let chosen = sample(r, pool, 5);
-      for (let i = 0; i < 300; i++) {
-        const values = chosen.map(f => f.gross).sort((a, b) => a - b);
-        if (values.every((v, k) => k === 0 || v / values[k - 1] >= 1.06)) break;
-        chosen = sample(r, pool, 5);
-      }
+      const chosen = spread(r, deal(pool, 8), pool, 5, f => f.gross, (a, b) => Math.max(a, b) / Math.min(a, b) >= 1.06);
       const items = chosen.map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross) }));
       return { items: scrambledOrder(r, items, x => x.value, false), asc: false, prompt: "Biggest at the top", seconds: 60 };
     } },
@@ -164,48 +194,48 @@ const GAMES = [
   // ---------------- Games ----------------
   { id: "rating-battle", title: "Rating Battle", cat: "games", engine: "duel", tagline: "Which game did critics prefer?",
     how: "Six video game face-offs. Pick the higher Metacritic score (best-known platform).",
-    build(r) {
+    build(r, deal) {
       const pool = D.VIDEO_GAMES.filter(g => g.score);
       return { seconds: 10, rounds: duelRounds(r, pool, 6, g => g.score, (x, y, band) => {
         const gap = Math.abs(x - y);
         if (gap < 3) return false;
         return band === "easy" ? gap >= 8 : band === "medium" ? gap >= 4 : band === "hard" ? gap <= 5 : true;
-      }, (a, b) => ({ prompt: "Higher critic score?", items: [a, b].map(g => ({ label: g.title, sub: String(g.year), value: g.score, display: String(g.score) })) })) };
+      }, (a, b) => ({ prompt: "Higher critic score?", items: [a, b].map(g => ({ label: g.title, sub: String(g.year), value: g.score, display: String(g.score) })) }), deal(pool, 24)) };
     } },
   { id: "release-quest", title: "Release Quest", cat: "games", engine: "sort", tagline: "Put gaming history in order",
     how: "Drag five video games into release order, oldest at the top.",
-    build(r) {
-      const items = distinctBy(r, D.VIDEO_GAMES, 5, g => g.year).map(g => ({ label: g.title, value: g.year, display: String(g.year) }));
+    build(r, deal) {
+      const items = spread(r, deal(D.VIDEO_GAMES, 8), D.VIDEO_GAMES, 5, g => g.year, yearsApart(0)).map(g => ({ label: g.title, value: g.year, display: String(g.year) }));
       return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
     } },
   { id: "cover-peek", title: "Cover Peek", cat: "games", engine: "peek", tagline: "Guess the hidden game cover",
     how: "A game cover uncovers itself tile by tile. Type the game before it's fully revealed.",
-    build(r) {
-      const game = pick(r, D.GAME_COVERS);
-      const options = [...new Set([...D.VIDEO_GAMES.map(g => g.title), ...D.GAME_COVERS.map(g => g.answer), "Minecraft"])];
-      return { image: game.image, answer: game.answer, aliases: [], hint: game.hint, options, reveal: game.answer };
+    build(r, deal) {
+      const [game] = deal(COVERS, 1);
+      const options = [...new Set([...D.VIDEO_GAMES.map(g => g.title), ...COVERS.map(g => g.answer)])];
+      return { image: game.image, answer: game.answer, aliases: [], hint: game.hint, options, square: game.square, reveal: game.answer };
     } },
 
   // ---------------- Music ----------------
   { id: "album-peek", title: "Album Peek", cat: "music", engine: "peek", tagline: "Name the hidden album",
     how: "An album cover uncovers itself tile by tile. Type the album title as early as you can.",
-    build(r) {
-      const album = pick(r, ALBUMS);
+    build(r, deal) {
+      const [album] = deal(ALBUMS, 1);
       return { image: album.image, answer: album.title, aliases: album.aliases || [], hint: `${album.artist} · ${album.year}`, options: ALBUMS.map(a => a.title), square: true, reveal: `${album.title} — ${album.artist} (${album.year})` };
     } },
   { id: "whos-the-artist", title: "Who's the Artist?", cat: "music", engine: "clues", tagline: "Fewer facts, more points",
     how: "Four mystery musicians. Facts appear one at a time — guess early for the most points.",
-    build(r) { return { title: "Who am I?", ladder: true, rounds: sample(r, D.ARTISTS, 4), options: D.ARTISTS.map(a => a.answer) }; } },
+    build(r, deal) { return { title: "Who am I?", ladder: true, rounds: deal(D.ARTISTS, 4), options: D.ARTISTS.map(a => a.answer) }; } },
   { id: "lyric-line", title: "Lyric Line", cat: "music", engine: "clues", tagline: "Songs from what they're about",
     how: "Four songs described in plain words. Name each one — the artist hint costs a few points.",
-    build(r) { return { title: "Name the song", ladder: false, rounds: sample(r, D.SONGS, 4).map(s => ({ prompt: s.prompt, answer: s.answer, hint: `By ${s.hint}` })), options: D.SONGS.map(s => s.answer) }; } },
+    build(r, deal) { return { title: "Name the song", ladder: false, rounds: deal(D.SONGS, 4).map(s => ({ prompt: s.prompt, answer: s.answer, hint: `By ${s.hint}` })), options: D.SONGS.map(s => s.answer) }; } },
 
   // ---------------- Words ----------------
   { id: "anagram-sprint", title: "Anagram Sprint", cat: "words", engine: "anagram", tagline: "Unscramble five words",
     how: "Unscramble five words in 90 seconds. Tap letters or type. Hints cost 5 points.",
-    build(r) {
+    build(r, deal) {
       const by = n => D.ANAGRAMS.filter(w => w.length === n);
-      const words = [...sample(r, by(5), 2), ...sample(r, by(6), 2), ...sample(r, by(7), 1)];
+      const words = [...deal(by(5), 2, { slot: "5" }), ...deal(by(6), 2, { slot: "6" }), ...deal(by(7), 1, { slot: "7" })];
       return { seconds: 90, words: words.map(w => {
         let s = shuffle(r, [...w]);
         for (let i = 0; i < 8 && s.join("") === w; i++) s = shuffle(r, [...w]);
@@ -214,15 +244,15 @@ const GAMES = [
     } },
   { id: "cipher-six", title: "Cipher Six", cat: "words", engine: "cipher", tagline: "Crack a six-letter code",
     how: "Five checks to crack the word. Right letters in the right place lock in; letters not in the word go dark.",
-    build(r) { return pick(r, D.CIPHERS); } },
+    build(r, deal) { return deal(D.CIPHERS, 1)[0]; } },
   { id: "triple-link", title: "Triple Link", cat: "words", engine: "clues", tagline: "One word links all three",
     how: "Find the one word that fits all three clues. Four rounds.",
-    build(r) {
-      return { title: "What links these?", ladder: false, showAll: true, rounds: sample(r, D.LINKS, 4).map(l => ({ clues: l.clues, answer: l.answer, hint: `${l.answer.length} letters, starts with ${l.answer[0]}` })) };
+    build(r, deal) {
+      return { title: "What links these?", ladder: false, showAll: true, rounds: deal(D.LINKS, 4).map(l => ({ clues: l.clues, answer: l.answer, hint: `${l.answer.length} letters, starts with ${l.answer[0]}` })) };
     } },
   { id: "clue-drop", title: "Clue Drop", cat: "words", engine: "clues", tagline: "Riddles with falling clues",
     how: "Four riddles. Each extra clue makes it easier — and cheaper.",
-    build(r) { return { title: "What am I?", ladder: true, rounds: sample(r, D.CLUE_DROPS, 4) }; } },
+    build(r, deal) { return { title: "What am I?", ladder: true, rounds: deal(D.CLUE_DROPS, 4) }; } },
 
   // ---------------- Numbers ----------------
   { id: "target-stack", title: "Target Stack", cat: "numbers", engine: "target", tagline: "Hit the number",
@@ -287,23 +317,23 @@ const GAMES = [
     } },
   { id: "odd-orbit", title: "Odd Orbit", cat: "mind", engine: "quiz", tagline: "Spot the one that doesn't belong",
     how: "Four sets of four. Find the odd one out. Faster answers score more.",
-    build(r) { return { rounds: sample(r, D.ODD, 4).map(q => ({ ...q, choices: shuffle(r, q.choices) })) }; } },
+    build(r, deal) { return { rounds: deal(D.ODD, 4).map(q => ({ ...q, choices: shuffle(r, q.choices) })) }; } },
 
   // ---------------- Knowledge ----------------
   { id: "timeline", title: "Timeline", cat: "knowledge", engine: "sort", tagline: "Put history in order",
     how: "Drag five moments from history into order, earliest at the top.",
-    build(r) {
-      const items = distinctBy(r, D.EVENTS, 5, e => e.year, 1).map(e => ({ label: e.text, value: e.year, display: String(e.year) }));
+    build(r, deal) {
+      const items = spread(r, deal(D.EVENTS, 8), D.EVENTS, 5, e => e.year, yearsApart(1)).map(e => ({ label: e.text, value: e.year, display: String(e.year) }));
       return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Earliest at the top", seconds: 75 };
     } },
   { id: "time-machine", title: "Time Machine", cat: "knowledge", engine: "yearguess", tagline: "Guess the year",
     how: "Five things from film, games, music, books and history. Dial in the year — every year off costs points.",
-    build(r) {
-      const film = pick(r, D.FILMS.filter(f => f.year >= 1970));
-      const game = pick(r, D.VIDEO_GAMES.filter(g => g.year >= 1975));
-      const album = pick(r, ALBUMS);
-      const book = pick(r, D.BOOKS.filter(b => b.year >= 1900));
-      const event = pick(r, D.EVENTS.filter(e => e.year >= 1900));
+    build(r, deal) {
+      const [film] = deal(D.FILMS.filter(f => f.year >= 1970), 1, { slot: "film" });
+      const [game] = deal(D.VIDEO_GAMES.filter(g => g.year >= 1975), 1, { slot: "game" });
+      const [album] = deal(ALBUMS, 1, { slot: "album" });
+      const [book] = deal(D.BOOKS.filter(b => b.year >= 1900), 1, { slot: "book" });
+      const [event] = deal(D.EVENTS.filter(e => e.year >= 1900), 1, { slot: "event" });
       return { rounds: shuffle(r, [
         { kind: "Film", label: film.title, year: film.year, min: 1960, max: 2025 },
         { kind: "Video game", label: game.title, year: game.year, min: 1970, max: 2025 },
@@ -314,8 +344,8 @@ const GAMES = [
     } },
   { id: "element-sprint", title: "Element Sprint", cat: "knowledge", engine: "sprint", tagline: "Symbols against the clock",
     how: "Match chemical symbols and names for 45 seconds. Combos score extra.",
-    build(r) {
-      return { seconds: 45, items: shuffle(r, D.ELEMENTS).flatMap(e => {
+    build(r, deal) {
+      return { seconds: 45, items: deal(D.ELEMENTS, D.ELEMENTS.length, { stride: 18 }).flatMap(e => {
         const wrong = sample(r, D.ELEMENTS.filter(o => o !== e), 3);
         return r() < 0.5
           ? [{ ask: "Which element is", text: e.sym, mono: true, choices: shuffle(r, [e.name, ...wrong.map(o => o.name)]), answer: e.name }]
@@ -324,19 +354,19 @@ const GAMES = [
     } },
   { id: "shelf-run", title: "Shelf Run", cat: "knowledge", engine: "sort", tagline: "Books in publication order",
     how: "Drag five books into publication order, oldest at the top.",
-    build(r) {
-      const items = distinctBy(r, D.BOOKS, 5, b => b.year, 1).map(b => ({ label: b.title, sub: b.author, value: b.year, display: String(b.year) }));
+    build(r, deal) {
+      const items = spread(r, deal(D.BOOKS, 8), D.BOOKS, 5, b => b.year, yearsApart(1)).map(b => ({ label: b.title, sub: b.author, value: b.year, display: String(b.year) }));
       return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
     } },
   { id: "passage-hunt", title: "Passage Hunt", cat: "knowledge", engine: "clues", tagline: "Name the book from its story",
     how: "Four books described in a line. Name each one — the author hint costs a few points.",
-    build(r) {
-      return { title: "Name the book", ladder: false, rounds: sample(r, D.PASSAGES, 4).map(p => ({ prompt: p.prompt, answer: p.answer, hint: `By ${p.hint}` })),
+    build(r, deal) {
+      return { title: "Name the book", ladder: false, rounds: deal(D.PASSAGES, 4).map(p => ({ prompt: p.prompt, answer: p.answer, hint: `By ${p.hint}` })),
         options: [...new Set([...D.BOOKS.map(b => b.title), ...D.PASSAGES.map(p => p.answer)])] };
     } },
   { id: "character-file", title: "Character File", cat: "knowledge", engine: "clues", tagline: "Who's in the case file?",
     how: "Four characters from books. Facts appear one at a time — guess early for the most points.",
-    build(r) { return { title: "Who am I?", ladder: true, rounds: sample(r, D.CHARACTERS, 4), options: D.CHARACTERS.map(c => c.answer) }; } }
+    build(r, deal) { return { title: "Who am I?", ladder: true, rounds: deal(D.CHARACTERS, 4), options: D.CHARACTERS.map(c => c.answer) }; } }
 ];
 
 const INK = { Red: "#e8384f", Blue: "#2f6bff", Green: "#14a05a", Yellow: "#f2c200", Purple: "#8b5cf6", Orange: "#ff7a00" };
@@ -912,6 +942,12 @@ export function lineupFor(key, dayNum) {
   return { games: order, star: pick(r, order) };
 }
 
+// Daily (and archive) puzzles deal from the deck by appearance number, so the
+// same date always gives the same puzzle. Unlimited deals from a random point.
 export function puzzleFor(gameId, seed) {
-  return GAME[gameId].build(rng(`${seed}|${gameId}|v2`));
+  const g = GAME[gameId], r = rng(`${seed}|${gameId}|v3`);
+  const daily = /^\d{4}-\d{2}-\d{2}$/.test(seed);
+  const len = GAMES.filter(x => x.cat === g.cat).length;
+  const n = daily ? Math.floor(dayNumber(seed) / len) : Math.floor(rng(`deal|${seed}`)() * 1e6);
+  return g.build(r, dealer(gameId, n));
 }

@@ -1,7 +1,8 @@
 # Daily Stack (web)
 
 Eight quick games every day, one from each category: World, Film, Games, Music,
-Words, Numbers, Mind and Knowledge. It runs in any browser on a phone, tablet or
+Words, Numbers, Mind and Knowledge. Plus the Daily Journey: a road trip across a
+different country every day. It runs in any browser on a phone, tablet or
 computer, and people can add it to their home screen like an app.
 
 Play: https://kaylumcassidyfc.github.io/daily-stack-web/
@@ -13,6 +14,15 @@ Play: https://kaylumcassidyfc.github.io/daily-stack-web/
 - **Fresh puzzles every day.** Puzzles are generated from the date, so everyone
   gets the same stack on the same day without a server. A new stack starts at
   local midnight.
+- **Daily Journey.** One country a day, five questions about it (its capital,
+  flag, neighbours, money, language, people, size, cities, landmarks, and finding
+  a town on the map). Each right answer drives you along a route through its
+  real cities; quicker answers go further. 161 countries, dealt like a deck, so
+  each comes round about twice a year. Random trips in Unlimited. It sits
+  beside the stack and doesn't change the 900-point total or leagues.
+- **Share to WhatsApp.** Every share shows the message first, then WhatsApp,
+  Copy or the phone's share menu: for the day, each game, the Journey and
+  league invites.
 - **Leagues by link.** Start a league, send the link to a group chat, and the
   table updates whenever someone opens a newer link. Optional live tables are
   described below.
@@ -40,7 +50,9 @@ won't work, because browsers block the scripts from a file.
 | `js/app.js` | Screens, saving, leagues UI, sharing |
 | `js/games.js` | The 30 games, the daily lineup, scoring |
 | `js/data.js` | Quiz content: films, games, countries, words and so on |
-| `js/art.js` | Picture links for poster, album, landmark and cover games |
+| `js/art.js` | Picture links for poster, cover, album and landmark games |
+| `js/journey.js` | The Daily Journey: questions, the map, the drive |
+| `js/journey-index.js`, `data/journey/` | Journey countries and one small map file per country |
 | `js/leagues.js` | League tables, invite links, optional live sync |
 | `js/ads.js` | Ad slots, sponsor cards |
 | `js/config.js` | **Your settings**: ads, sponsors, tip link, live leagues |
@@ -118,15 +130,23 @@ accounts, so scores work on trust.
 The live site is the `daily-stack-web` repo on GitHub Pages. After changing
 anything:
 
-1. Bump `CACHE` in `service-worker.js` (for example `daily-stack-v8` →
-   `daily-stack-v9`), so returning players get the new version.
+1. Bump `CACHE` in `service-worker.js` (for example `daily-stack-v9` →
+   `daily-stack-v10`), so returning players get the new version.
 2. Commit and push to the `main` branch. Pages updates within a minute or two.
+
+## Map credits
+
+Daily Journey maps use [Natural Earth](https://www.naturalearthdata.com/)
+outlines (public domain) and town data from [GeoNames](https://www.geonames.org/)
+(CC BY 4.0). The credit line under each map must stay.
 
 ## Adding content
 
-Most games draw from lists in `js/data.js`. Add a film, country, word or event
-in the same format as its neighbours and it joins the rotation. Keep answers
-unambiguous: puzzles are checked so that, for example, two items in a sort game
-never share a year.
+Most games draw from lists in `js/data.js`; picture games use `js/art.js`.
+Each game deals from its list like a shuffled deck, so nothing comes back until
+the whole list has been used: the bigger the list, the longer between repeats.
+Add a film, country, word or event in the same format as its neighbours and it
+joins the deck. Keep answers unambiguous: puzzles are checked so that, for
+example, two items in a sort game never share a year.
 
 Support: dailystackgame@gmail.com

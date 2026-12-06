@@ -3,6 +3,7 @@ import { CATEGORIES, CATEGORY, GAME, ALL_GAMES, ENGINES, lineupFor, puzzleFor } 
 import { CONFIG } from "./config.js";
 import { adSlot, fillAds, sponsorFor } from "./ads.js";
 import * as L from "./leagues.js";
+import { renderJourney, journeyBusy, stopJourney, journeyCard, paintJourneyCard, journeyStreak, visited, journeyMarks, flagEmoji } from "./journey.js";
 
 const KEY = "daily-stack-v2", OLD_KEY = "daily-stack-web-v1", MAX = 900;
 const AVATARS = ["🦊", "🐸", "🐙", "🦉", "🐼", "🐯", "🦄", "🐝", "🐢", "🐧", "🦖", "🐳", "🦔", "🐨", "🦁", "🐰"];
@@ -21,7 +22,7 @@ const ICON = {
 
 // ---------------- state ----------------
 function fresh() {
-  return { v: 2, me: { id: randomId(12), name: "", avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)] }, prefs: { theme: "auto", sound: true }, days: {}, legacy: [], leagues: [], practice: {}, seenIntro: false };
+  return { v: 2, me: { id: randomId(12), name: "", avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)] }, prefs: { theme: "auto", sound: true }, days: {}, legacy: [], leagues: [], practice: {}, journeys: {}, trips: { plays: 0, best: 0, seen: [] }, seenIntro: false };
 }
 function load() {
   let s = null;
@@ -81,19 +82,22 @@ function route() {
   if (h.startsWith("join=")) return { name: "join", code: h.slice(5) };
   if (h.startsWith("league-")) return { name: "league", id: h.slice(7) };
   if (/^day-\d{4}-\d{2}-\d{2}$/.test(h)) return { name: "day", day: h.slice(4) };
-  return { name: ["today", "unlimited", "leagues", "stats", "settings", "archive"].includes(h) ? h : "today" };
+  return { name: ["today", "journey", "trip", "unlimited", "leagues", "stats", "settings", "archive"].includes(h) ? h : "today" };
 }
 function render() {
   const r = route();
-  const tab = { day: "today", archive: "today", league: "leagues", join: "leagues" }[r.name] || r.name;
+  stopJourney();
+  const tab = { day: "today", archive: "today", league: "leagues", join: "leagues", trip: "journey" }[r.name] || r.name;
   $$("[data-tab]").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
   $("#streak-chip").textContent = streak();
   if (r.name === "join") return renderJoin(r.code);
   if (r.name === "league") return renderLeague(r.id);
   if (r.name === "day") return r.day < today() ? renderDay(r.day, true) : (location.hash = "today");
-  ({ today: () => renderDay(today(), false), unlimited: renderUnlimited, leagues: renderLeagues, stats: renderStats, settings: renderSettings, archive: renderArchive })[r.name]();
+  ({ today: () => renderDay(today(), false), journey: () => renderJourney(main, journeyCtx), trip: () => renderJourney(main, journeyCtx, { practice: true }), unlimited: renderUnlimited, leagues: renderLeagues, stats: renderStats, settings: renderSettings, archive: renderArchive })[r.name]();
   fillAds(main);
 }
+const busy = () => session?.playing || journeyBusy();
+const journeyCtx = { state: () => state, save: () => save(), today, toast: m => toast(m), share: (text, url, title) => share(text, url, title), siteUrl: CONFIG.siteUrl, adSlot, fillAds, countdown: countdownText };
 const go = hash => { if (location.hash === `#${hash}`) render(); else location.hash = hash; window.scrollTo({ top: 0, behavior: "instant" }); };
 
 // ---------------- home / a day's stack ----------------
@@ -134,6 +138,8 @@ function renderDay(day, archive) {
   </section>
   ${!state.seenIntro && !archive ? `<section class="intro-strip"><div><strong>New here?</strong> Eight quick games, a fresh stack every day. One game (2×) scores double. Build your tower from the bottom up — then challenge friends in a league.</div><button class="icon-btn" type="button" data-dismiss-intro aria-label="Dismiss">✕</button></section>` : ""}
   <section class="home-grid">
+    ${archive ? "" : todayCard(day)}
+    ${archive ? "" : journeyCard(state, day)}
     <article class="card league-teaser">
       ${leagues.length ? leagueTeaser(leagues[0]) : `<h2>Play with friends</h2><p>Start a league, send the link to your group chat, and see who builds the tallest stack each day.</p><a class="btn primary" href="#leagues">Start a league</a>`}
     </article>
@@ -145,6 +151,7 @@ function renderDay(day, archive) {
     </article>
     ${adSlot("feed")}
   </section>`;
+  if (!archive) paintJourneyCard(main);
 }
 
 function leagueTeaser(lg) {
@@ -239,6 +246,7 @@ function showResult(score, lines, extra = {}) {
     <div class="pips" aria-hidden="true">${[0, 1, 2, 3, 4].map(k => `<i class="${score >= k * 20 + 10 ? "on" : ""}" style="--d:${k * 90}ms"></i>`).join("")}</div>
     <p class="verdict">${extra.gaveUp ? "Given up — here's what you missed." : extra.personalBest ? "New Unlimited best!" : verdict(score)}</p>
     ${star ? `<p class="star-note"><span class="star">2×</span> Double points: <b>${score * 2}</b> towards today</p>` : ""}
+    ${mode !== "practice" && !extra.gaveUp ? `<button class="btn small share-mini" type="button" data-share-game="${gid}" data-day="${day}">${SHARE_ICON.wa} Share this score</button>` : ""}
     ${lines.length ? `<ul class="recap">${lines.map(l => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
     ${extra.link ? `<p class="credit"><a href="${esc(extra.link)}" target="_blank" rel="noopener">Photo credit and licence ↗</a></p>` : ""}
     <div class="row center">
@@ -305,17 +313,57 @@ function showSummary(day) {
   countUp($("[data-count]", body), total, 900);
   sfx("win"); confetti(); fillAds(body); scrollGameTop();
 }
+// Stack plus Journey in one message, for the "your day" card.
+function dayShareText(day) {
+  const j = state.journeys?.[day], lines = [`Daily Stack #${stackNumber(day)}`];
+  if (dayDone(day)) lines.push(`🧱 Stack ${dayTotal(day)}/${MAX} ${[...marks(day)].map(m => MARK[m]).join("")}`);
+  if (j?.done) lines.push(`🚗 Journey ${flagEmoji(j.iso)} ${j.km.toLocaleString("en-IE")} km (${j.s}%) ${journeyMarks(j)}`);
+  const s = streak(); if (s > 1) lines.push(`🔥 ${s} day streak`);
+  return lines.join("\n");
+}
+function todayCard(day) {
+  const j = state.journeys?.[day], done = dayDone(day);
+  if (!done && !j?.done) return "";
+  return `<article class="card today-card"><p class="kicker">Your day so far</p>
+    <ul class="today-rows">
+      <li><span class="tc-ico" aria-hidden="true">🧱</span><span><strong>Stack</strong><small>${done ? `${done}/8 played · ${[...marks(day)].map(m => MARK[m]).join("")}` : "Not started yet"}</small></span><b>${dayTotal(day)}<small>/${MAX}</small></b></li>
+      <li><span class="tc-ico" aria-hidden="true">🚗</span><span><strong>Journey ${j?.iso ? flagEmoji(j.iso) : ""}</strong><small>${j?.done ? `${j.s}% of the way` : "Not driven yet"}</small></span><b>${j?.done ? `${j.km.toLocaleString("en-IE")}<small> km</small>` : `<a href="#journey">Go</a>`}</b></li>
+    </ul>
+    <button class="btn primary" type="button" data-share-today>${SHARE_ICON.wa} Share your day</button></article>`;
+}
 function shareText(day) {
   const s = streak();
   return `Daily Stack #${stackNumber(day)} — ${dayTotal(day)}/${MAX}\n${[...marks(day)].map(m => MARK[m]).join("")}${day === today() && s > 1 ? `\n🔥 ${s} day streak` : ""}`;
 }
-async function share(text, url) {
+// Share sheet: a preview of the message, then WhatsApp, copy, or the phone's own share menu.
+const SHARE_ICON = {
+  wa: `<svg viewBox="0 0 24 24"><path d="M4.5 19.5l1.2-3.8A8 8 0 1 1 8.6 18.6z"/><path d="M9.2 8.6c.3-.6.9-.6 1.1 0l.5 1.3c.1.3 0 .6-.2.8l-.4.4c.5 1.1 1.4 2 2.6 2.6l.4-.4c.2-.2.5-.3.8-.2l1.3.5c.6.2.6.8 0 1.1-1 .7-2.4.6-4-.5a8 8 0 0 1-2.3-2.3c-1.1-1.6-1.2-3-.5-4z" fill="currentColor" stroke="none"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>`,
+  more: `<svg viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8"/><path d="M5 12.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-6.5"/></svg>`
+};
+function share(text, url, title = "Share your score") {
   const full = `${text}\n${url}`;
-  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
-    try { await navigator.share({ text: full }); return; } catch (e) { if (e.name === "AbortError") return; }
-  }
-  try { await navigator.clipboard.writeText(full); toast("Copied — paste it into your group chat"); }
-  catch { await ask("Copy this", `<textarea class="copy-box" readonly>${esc(full)}</textarea>`, "Done", null, true); }
+  sheet.innerHTML = `<div class="sheet-body share-sheet"><h2>${esc(title)}</h2>
+    <div class="share-card"><p>${esc(text).replace(/\n/g, "<br>")}</p><span>${esc(url.replace(/^https?:\/\//, ""))}</span></div>
+    <div class="share-grid">
+      <a class="share-btn wa" href="https://wa.me/?text=${encodeURIComponent(full)}" target="_blank" rel="noopener" data-sent>${SHARE_ICON.wa}<span>WhatsApp</span></a>
+      <button class="share-btn" type="button" data-copy-share>${SHARE_ICON.copy}<span>Copy</span></button>
+      ${navigator.share ? `<button class="share-btn" type="button" data-native-share>${SHARE_ICON.more}<span>More</span></button>` : ""}
+    </div>
+    <textarea class="copy-box" readonly hidden>${esc(full)}</textarea>
+    <div class="row end"><button class="btn ghost" type="button" data-done>Done</button></div></div>`;
+  const close = () => { if (sheet.open) sheet.close(); };
+  $("[data-done]", sheet).addEventListener("click", close);
+  $("[data-sent]", sheet).addEventListener("click", () => setTimeout(close, 300));
+  $("[data-copy-share]", sheet).addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(full); toast("Copied — paste it into your group chat"); setTimeout(close, 900); }
+    catch { const box = $(".copy-box", sheet); box.hidden = false; box.select(); toast("Select the text and copy it"); }
+  });
+  $("[data-native-share]", sheet)?.addEventListener("click", async () => {
+    try { await navigator.share({ text: full }); close(); } catch { /* cancelled */ }
+  });
+  sheet.onclose = null;
+  sheet.showModal();
 }
 
 // ---------------- leagues ----------------
@@ -371,7 +419,7 @@ async function challenge() {
   let lg = myLeagues()[0];
   if (!lg) { lg = L.newLeague(`${state.me.name}'s league`); state.leagues.push(lg); syncLeagues(today()); save(); }
   const d = today();
-  await share(`I scored ${dayTotal(d)}/${MAX} on Daily Stack #${stackNumber(d)}. Join my league “${lg.name}” and try to beat me:`, inviteUrl(lg));
+  share(`I scored ${dayTotal(d)}/${MAX} on Daily Stack #${stackNumber(d)}. Join my league “${lg.name}” and try to beat me:`, inviteUrl(lg), "Challenge friends");
 }
 
 function renderLeagues() {
@@ -445,9 +493,11 @@ async function renderJoin(code) {
 
 // ---------------- unlimited, archive, stats, settings ----------------
 function renderUnlimited() {
+  const trips = state.trips || {};
   main.innerHTML = `<header class="page-head"><h1>Unlimited</h1><p>Every game, any time, with a new puzzle each go. Practice scores never touch your daily total or your leagues.</p></header>
+    <a class="card trip-card" href="#trip"><span class="trip-ico" aria-hidden="true">🗺️</span><span><strong>Random road trip</strong><small>A Journey through a surprise country: 5 questions, one map.${trips.plays ? ` Best ${trips.best}% · ${trips.plays} trip${trips.plays === 1 ? "" : "s"}` : ""}</small></span><b aria-hidden="true">→</b></a>
     ${CATEGORIES.map(c => `<section class="cat-row" style="--c:${c.color}"><h2><span class="block-ico">${ICON[c.id]}</span>${esc(c.name)}</h2>
-      <div class="mini-grid">${ALL_GAMES.filter(g => g.cat === c.id).map(g => { const p = state.practice[g.id]; return `<button class="mini" type="button" data-practice="${g.id}"><strong>${esc(g.title)}</strong><small>${esc(g.tagline)}</small>${p ? `<span class="best">Best ${p.best} · ${p.plays} play${p.plays === 1 ? "" : "s"}</span>` : `<span class="best new">New</span>`}</button>`; }).join("")}</div></section>`).join("")}`;
+      <div class="mini-grid">${ALL_GAMES.filter(g => g.cat === c.id).map(g => { const p = state.practice[g.id]; return `<button class="mini" type="button" data-practice="${g.id}"><strong>${esc(g.title)}</strong><small>${esc(g.tagline)}</small>${p ? `<span class="best">Best ${p.best} · ${p.plays} play${p.plays === 1 ? "" : "s"}</span>` : ""}</button>`; }).join("")}</div></section>`).join("")}`;
 }
 function renderArchive() {
   const t = today();
@@ -456,11 +506,12 @@ function renderArchive() {
     <ol class="archive">${days.map(d => { const n = dayDone(d); return `<li><a href="#day-${d}"><span class="num">#${stackNumber(d)}</span><span>${esc(niceDate(d, { weekday: "short", day: "numeric", month: "short" }))}</span><span class="marks">${n ? [...marks(d)].map(m => MARK[m]).join("") : ""}</span><b>${n ? dayTotal(d) : "Play"}</b></a></li>`; }).join("")}</ol>`;
 }
 function renderStats() {
+  const t = today();
   const days = Object.keys(state.days).filter(d => dayDone(d) > 0).sort();
   const totals = days.map(dayTotal), complete = days.filter(d => dayDone(d) === 8);
   const avg = complete.length ? Math.round(complete.reduce((s, d) => s + dayTotal(d), 0) / complete.length) : 0;
   const best = totals.length ? Math.max(...totals) : 0;
-  const t = today(), last = Array.from({ length: 14 }, (_, k) => addDays(t, k - 13));
+  const last = Array.from({ length: 14 }, (_, k) => addDays(t, k - 13));
   const catAvg = CATEGORIES.map(c => {
     const scores = [];
     for (const d of days) for (const [gid, rec] of Object.entries(state.days[d].games)) if (GAME[gid]?.cat === c.id && !rec.gaveUp) scores.push(rec.s);
@@ -471,6 +522,7 @@ function renderStats() {
       <div><b>${streak()}</b><span>Current streak</span></div><div><b>${bestStreak()}</b><span>Best streak</span></div>
       <div><b>${best}</b><span>Best day</span></div><div><b>${avg}</b><span>Average full stack</span></div>
       <div><b>${complete.length}</b><span>Stacks finished</span></div><div><b>${Object.values(state.practice).reduce((s, p) => s + p.plays, 0)}</b><span>Unlimited plays</span></div>
+      <div><b>${journeyStreak(state, t)}</b><span>Journey streak</span></div><div><b>${visited(state).length}</b><span>Countries visited</span></div>
     </section>
     <section class="card"><h2>Last 14 days</h2><div class="bars">${last.map(d => { const v = dayTotal(d); return `<div class="bar" title="${esc(niceDate(d, { day: "numeric", month: "short" }))}: ${v}"><span style="height:${Math.max(2, v / MAX * 100)}%"></span><small>${keyDay(d)}</small></div>`; }).join("")}</div></section>
     <section class="card"><h2>By category</h2><ul class="cat-bars">${catAvg.map(({ c, n, avg: a }) => `<li style="--c:${c.color}"><span>${esc(c.name)}</span><span class="track"><i style="width:${a}%"></i></span><b>${n ? a : "–"}</b></li>`).join("")}</ul><p class="note">Average score out of 100 per game in each category.</p></section>`;
@@ -503,12 +555,14 @@ document.addEventListener("click", async e => {
   else if ("again" in d) { const gid = session.gid; openGame(gid, { mode: "practice" }); startGame(); }
   else if ("closeGame" in d) { if (t.tagName === "A") closeGame(); else closeGame(); }
   else if (d.summary) showSummary(d.summary);
-  else if (d.shareDay) share(shareText(d.shareDay), CONFIG.siteUrl);
+  else if (d.shareDay) share(shareText(d.shareDay), CONFIG.siteUrl, "Share your stack");
+  else if (d.shareGame) { const p = played(d.day, d.shareGame), g = GAME[d.shareGame], star = lineup(d.day).star === d.shareGame; share(`Daily Stack #${stackNumber(d.day)} · ${g.title}\n${p.s >= 80 ? "🟩" : p.s >= 40 ? "🟨" : "🟥"} ${p.s}/100${star ? ` (2× = ${p.s * 2})` : ""} — can you beat it?`, CONFIG.siteUrl, `Share ${g.title}`); }
+  else if ("shareToday" in d) share(dayShareText(today()), CONFIG.siteUrl, "Share your day");
   else if ("challenge" in d) challenge();
   else if ("dismissIntro" in d) { state.seenIntro = true; save(); render(); }
   else if ("profile" in d) { await profileSheet(); render(); }
   else if (d.view) { leagueView = d.view; render(); }
-  else if (d.shareLeague) { const lg = myLeagues().find(l => l.id === d.shareLeague); if (!(await ensureProfile("Pick a name so friends know who's who."))) return; syncLeagues(today()); share(`Daily Stack league “${lg.name}” — today I've got ${dayTotal(today())}/${MAX}. Tap to join and see the table:`, inviteUrl(lg)); }
+  else if (d.shareLeague) { const lg = myLeagues().find(l => l.id === d.shareLeague); if (!(await ensureProfile("Pick a name so friends know who's who."))) return; syncLeagues(today()); share(`Daily Stack league “${lg.name}” — today I've got ${dayTotal(today())}/${MAX}. Tap to join and see the table:`, inviteUrl(lg), "Share the league"); }
   else if (d.copyLeague) { const lg = myLeagues().find(l => l.id === d.copyLeague); syncLeagues(today()); try { await navigator.clipboard.writeText(inviteUrl(lg)); toast("Invite link copied"); } catch { ask("Copy this link", `<textarea class="copy-box" readonly>${esc(inviteUrl(lg))}</textarea>`, "Done", null, true); } }
   else if (d.leave) { if (await ask("Leave league?", "Your copy of this table is removed from this device.", "Leave", "Stay")) { state.leagues = state.leagues.filter(l => l.id !== d.leave); save(); go("leagues"); } }
   else if ("joinGlobal" in d) { if (!(await ensureProfile("Pick the name everyone will see."))) return; state.leagues.push({ id: L.GLOBAL_ID, name: "Everyone", members: {}, joinedAt: Date.now(), nameLocked: true }); syncLeagues(today()); go(`league-${L.GLOBAL_ID}`); }
@@ -560,15 +614,15 @@ async function installApp() {
 let shownDay = today();
 setInterval(() => {
   $$("[data-countdown]").forEach(el => { el.textContent = countdownText(); });
-  if (today() !== shownDay) { shownDay = today(); if (!session?.playing) render(); }
+  if (today() !== shownDay) { shownDay = today(); if (!busy()) render(); }
 }, 20000);
-window.addEventListener("storage", e => { if (e.key === KEY) { state = load(); if (!session?.playing) render(); } });
+window.addEventListener("storage", e => { if (e.key === KEY && !busy()) { state = load(); render(); } });
 
 if ("serviceWorker" in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   window.addEventListener("load", () => navigator.serviceWorker.register("service-worker.js").then(r => r.update()).catch(() => {}));
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || session?.playing || sessionStorage.getItem("ds-reloaded")) return;
+    if (!hadController || busy() || sessionStorage.getItem("ds-reloaded")) return;
     sessionStorage.setItem("ds-reloaded", "1"); location.reload();
   });
 }
