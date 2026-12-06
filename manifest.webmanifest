@@ -1,16 +1,17 @@
 {
   "name": "Daily Stack",
   "short_name": "Daily Stack",
-  "description": "23 daily movie, game, music, world, book and mind challenges.",
+  "description": "Eight quick games, a fresh stack every day.",
   "start_url": "./#today",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#080910",
-  "theme_color": "#0b0c15",
-  "orientation": "portrait-primary",
+  "background_color": "#fff4e6",
+  "theme_color": "#221a45",
+  "categories": ["games", "entertainment", "education"],
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
     { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

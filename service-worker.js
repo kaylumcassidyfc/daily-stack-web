@@ -1,5 +1,7 @@
-const CACHE = "daily-stack-v6";
-const CORE = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-512.png"];
+const CACHE = "daily-stack-v8";
+const CORE = ["./", "./index.html", "./styles.css", "./privacy.html", "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-512.png",
+  "./fonts/fredoka.woff2", "./fonts/nunito.woff2",
+  "./js/app.js", "./js/games.js", "./js/data.js", "./js/art.js", "./js/util.js", "./js/leagues.js", "./js/ads.js", "./js/config.js"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(CORE)));
@@ -7,32 +9,20 @@ self.addEventListener("install", event => {
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))));
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 
+// Network first for our own files (so updates arrive straight away), cache as the
+// offline fallback. Pictures and ads from other sites go straight to the network.
 self.addEventListener("fetch", event => {
   if (event.request.method !== "GET") return;
-  const requestURL = new URL(event.request.url);
-  if (requestURL.origin !== self.location.origin) {
-    event.respondWith(fetch(event.request));
-    return;
-  }
-
-  // Prefer fresh same-origin files so an installed iPhone app cannot remain
-  // pinned to an older broken build. The cache remains the offline fallback.
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
   event.respondWith(
     fetch(event.request).then(response => {
-      if (response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE).then(cache => cache.put(event.request, copy));
-      }
+      if (response.ok) { const copy = response.clone(); caches.open(CACHE).then(c => c.put(event.request, copy)); }
       return response;
-    }).catch(async () => {
-      const cached = await caches.match(event.request);
-      if (cached) return cached;
-      if (event.request.mode === "navigate") return caches.match("./index.html");
-      return Response.error();
-    })
+    }).catch(async () => (await caches.match(event.request, { ignoreSearch: true })) || (event.request.mode === "navigate" ? caches.match("./index.html") : Response.error()))
   );
 });

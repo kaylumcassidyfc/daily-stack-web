@@ -1,11 +1,132 @@
-# Daily Stack Web
+# Daily Stack (web)
 
-The free, installable web edition of Daily Stack. It contains 23 daily movie,
-video-game, music, general, book, and mind challenges with local scores,
-streaks, light/dark appearance, sharing, and offline app-shell support.
+Eight quick games every day, one from each category: World, Film, Games, Music,
+Words, Numbers, Mind and Knowledge. It runs in any browser on a phone, tablet or
+computer, and people can add it to their home screen like an app.
 
 Play: https://kaylumcassidyfc.github.io/daily-stack-web/
 
-No account or build step is required. Open `index.html` through an HTTP server.
+## What's in it
+
+- **30 games, 8 a day.** Each category has 3 to 6 games and the lineup rotates, so
+  the same game never shows up two days running. One game a day is worth double.
+- **Fresh puzzles every day.** Puzzles are generated from the date, so everyone
+  gets the same stack on the same day without a server. A new stack starts at
+  local midnight.
+- **Leagues by link.** Start a league, send the link to a group chat, and the
+  table updates whenever someone opens a newer link. Optional live tables are
+  described below.
+- **Unlimited mode** to replay any game with new puzzles, plus a 30-day archive,
+  streaks, stats, light and dark themes, and sound effects.
+- **Ad and sponsor slots** that never cover a game: on the home page and on
+  the results screen after each game.
+
+## Run it on your computer
+
+No build step. From this folder:
+
+```sh
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000. Opening `index.html` straight from Finder
+won't work, because browsers block the scripts from a file.
+
+## Files
+
+| Path | What it does |
+| --- | --- |
+| `index.html`, `styles.css` | Page shell and all styling |
+| `js/app.js` | Screens, saving, leagues UI, sharing |
+| `js/games.js` | The 30 games, the daily lineup, scoring |
+| `js/data.js` | Quiz content: films, games, countries, words and so on |
+| `js/art.js` | Picture links for poster, album, landmark and cover games |
+| `js/leagues.js` | League tables, invite links, optional live sync |
+| `js/ads.js` | Ad slots, sponsor cards |
+| `js/config.js` | **Your settings**: ads, sponsors, tip link, live leagues |
+| `setup/leagues.sql` | Database setup for live leagues |
+| `service-worker.js` | Offline support. Bump `CACHE` when you publish changes |
+
+## Making money
+
+All of these are switched on in `js/config.js`. Until you fill them in, each ad
+slot shows a "Sponsor a Daily Stack" card that emails you.
+
+### 1. Google AdSense
+
+1. **Get your own domain** (for example dailystack.ie, about €10–20 a year).
+   AdSense rarely approves `github.io` addresses, and it needs an `ads.txt`
+   file at the root of the domain. In the GitHub repo go to Settings → Pages →
+   Custom domain, enter it, and follow GitHub's DNS steps. Then change
+   `siteUrl` in `js/config.js` and the `og:` links in `index.html`.
+2. Sign up at https://adsense.google.com and add the site. Google gives you a
+   publisher ID like `ca-pub-1234567890123456`.
+3. Create a file called `ads.txt` in this folder containing the line AdSense
+   shows you (it looks like `google.com, pub-…, DIRECT, f08c47fec0942fa0`).
+4. In AdSense go to **Privacy & messaging** and turn on the **European
+   regulations** message. Ireland is in the EU, so Google requires a consent
+   message before it will show ads to EU, UK and Swiss visitors.
+5. In AdSense go to **Ads → By ad unit** and create two **Display** units.
+   Paste the publisher ID and the two slot numbers into `config.js`:
+
+   ```js
+   ads: {
+     adsenseClient: "ca-pub-1234567890123456",
+     slots: { feed: "1111111111", result: "2222222222" },
+     houseAds: true
+   },
+   ```
+
+Approval usually takes a few days to a couple of weeks, and the site needs some
+real visitors first.
+
+### 2. Selling sponsorships yourself
+
+Local businesses can sponsor a day or a week. Add them to `sponsors` and a
+"Today's stack is brought to you by…" card appears on those dates:
+
+```js
+sponsors: [
+  { from: "2026-12-08", to: "2026-12-14", name: "Bean There Café", line: "Fresh coffee on Main St", url: "https://example.com" }
+],
+```
+
+Daily Stack runs no tracking of its own, so ask your host or use a privacy-friendly
+counter (such as Plausible or GoatCounter) if you want visitor numbers to quote
+to sponsors. Add any new tool to `privacy.html`.
+
+### 3. Tips
+
+Set `tipUrl` to a Ko-fi, Buy Me a Coffee or Stripe payment link and a "Buy us a
+coffee" line appears on the end-of-day results.
+
+## Live league tables (optional)
+
+Leagues already work through links. For tables that update without sharing
+links:
+
+1. Create a free project at https://supabase.com.
+2. Open **SQL Editor**, paste in `setup/leagues.sql` and press **Run**.
+3. In **Project Settings → API**, copy the Project URL and the publishable
+   (anon) key into `live` in `js/config.js`.
+
+This also adds an **Everyone** table on the Leagues page. There are no
+accounts, so scores work on trust.
+
+## Publishing changes
+
+The live site is the `daily-stack-web` repo on GitHub Pages. After changing
+anything:
+
+1. Bump `CACHE` in `service-worker.js` (for example `daily-stack-v8` →
+   `daily-stack-v9`), so returning players get the new version.
+2. Commit and push to the `main` branch. Pages updates within a minute or two.
+
+## Adding content
+
+Most games draw from lists in `js/data.js`. Add a film, country, word or event
+in the same format as its neighbours and it joins the rotation. Keep answers
+unambiguous: puzzles are checked so that, for example, two items in a sort game
+never share a year.
 
 Support: dailystackgame@gmail.com

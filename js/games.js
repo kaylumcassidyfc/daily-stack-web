@@ -1,0 +1,917 @@
+// The game library: 30 games built on 11 engines. Each game's build() turns a
+// seeded random generator into one puzzle, so a date always gives the same
+// puzzle to every player while the next day is completely different.
+import { $, $$, esc, rng, int, pick, shuffle, sample, judge, suggestions, speedPoints, timer, sfx, clamp } from "./util.js";
+import * as D from "./data.js";
+import { POSTERS, ALBUMS, LANDMARKS } from "./art.js";
+
+export const CATEGORIES = [
+  { id: "world", name: "World", color: "#18c29c" },
+  { id: "film", name: "Film", color: "#ff4d6d" },
+  { id: "games", name: "Games", color: "#8b5cf6" },
+  { id: "music", name: "Music", color: "#ff8a00" },
+  { id: "words", name: "Words", color: "#ffc400" },
+  { id: "numbers", name: "Numbers", color: "#2f9bff" },
+  { id: "mind", name: "Mind", color: "#ff5cc8" },
+  { id: "knowledge", name: "Knowledge", color: "#7ed957" }
+];
+export const CATEGORY = Object.fromEntries(CATEGORIES.map(c => [c.id, c]));
+
+const flag = (iso, w = 160) => `https://flagcdn.com/w${w}/${iso.toLowerCase()}.png`;
+const COUNTRY_BY_NAME = Object.fromEntries(D.COUNTRIES.map(c => [c.name, c]));
+const aliasesFor = name => D.COUNTRY_ALIASES[name.toLowerCase()] || [];
+const fmtPop = v => v >= 1000 ? `${(v / 1000).toFixed(2)}bn` : v >= 10 ? `${Math.round(v)}m` : v >= 1 ? `${v.toFixed(1)}m` : `${Math.round(v * 1000)}k`;
+const fmtArea = v => v >= 1000 ? `${(v / 1000).toFixed(2)}m km²` : v >= 1 ? `${Math.round(v)}k km²` : `${Math.round(v * 1000)} km²`;
+const fmtLat = v => `${Math.abs(v)}°${v >= 0 ? "N" : "S"}`;
+const fmtGross = v => v >= 1000 ? `$${(v / 1000).toFixed(2)}bn` : `$${Math.round(v)}m`;
+
+// Pick items whose sort key values are all different (and optionally well separated).
+function distinctBy(r, list, n, key, gap = 0) {
+  for (let tries = 0; tries < 400; tries++) {
+    const chosen = sample(r, list, n);
+    const values = chosen.map(key).sort((a, b) => a - b);
+    if (values.every((v, i) => i === 0 || v - values[i - 1] > gap)) return chosen;
+  }
+  return sample(r, list, n);
+}
+function scrambledOrder(r, items, key, asc) {
+  const sorted = [...items].sort((a, b) => asc ? key(a) - key(b) : key(b) - key(a));
+  let order = shuffle(r, items);
+  for (let i = 0; i < 6 && order.every((x, k) => x === sorted[k]); i++) order = shuffle(r, items);
+  return order;
+}
+
+// Duel pairs that get closer (harder) as the rounds go on.
+function duelRounds(r, pool, count, valueOf, closeness, build) {
+  const used = new Set(), rounds = [];
+  for (let i = 0; i < count; i++) {
+    const band = i < 2 ? "easy" : i < 4 ? "medium" : "hard";
+    for (let tries = 0; tries < 600; tries++) {
+      const [a, b] = sample(r, pool, 2);
+      if (used.has(a) || used.has(b)) continue;
+      if (!closeness(valueOf(a), valueOf(b), tries > 400 ? "any" : band)) continue;
+      used.add(a); used.add(b); rounds.push(build(a, b)); break;
+    }
+  }
+  return rounds;
+}
+const ratioBand = (lo, mid, hi) => (x, y, band) => {
+  const ratio = Math.max(x, y) / Math.min(x, y);
+  if (ratio < lo) return false;
+  if (band === "easy") return ratio >= hi;
+  if (band === "medium") return ratio >= mid && ratio < hi * 1.5;
+  if (band === "hard") return ratio < mid;
+  return true;
+};
+
+const GAMES = [
+  // ---------------- World ----------------
+  { id: "globe-duel", title: "Globe Duel", cat: "world", engine: "duel", tagline: "Bigger, busier or further north?",
+    how: "Six head-to-heads between countries. Pick the winner before the clock runs out — faster picks score more.",
+    build(r) {
+      const kinds = shuffle(r, ["pop", "pop", "area", "area", "north", "north"]);
+      const rounds = [];
+      const used = new Set();
+      kinds.forEach((kind, i) => {
+        const band = i < 2 ? "easy" : i < 4 ? "medium" : "hard";
+        const pool = D.COUNTRIES.filter(c => kind !== "north" || c.capital);
+        for (let tries = 0; tries < 600; tries++) {
+          const [a, b] = sample(r, pool, 2);
+          if (used.has(a.name) || used.has(b.name)) continue;
+          if (kind === "north") {
+            const gap = Math.abs(a.lat - b.lat);
+            if (gap < 4 || (band === "easy" && gap < 18) || (band === "hard" && gap > 10 && tries < 400)) continue;
+          } else {
+            const key = kind === "pop" ? "pop" : "area";
+            if (!ratioBand(kind === "pop" ? 1.25 : 1.3, 1.7, 3)(a[key], b[key], tries > 400 ? "any" : band)) continue;
+          }
+          used.add(a.name); used.add(b.name);
+          const value = c => kind === "pop" ? c.pop : kind === "area" ? c.area : c.lat;
+          const display = c => kind === "pop" ? fmtPop(c.pop) : kind === "area" ? fmtArea(c.area) : fmtLat(c.lat);
+          rounds.push({
+            prompt: { pop: "Which has more people?", area: "Which is bigger by area?", north: "Whose capital is further north?" }[kind],
+            items: [a, b].map(c => ({ label: c.name, sub: kind === "north" ? c.capital : "", img: flag(c.iso), value: value(c), display: display(c) }))
+          });
+          break;
+        }
+      });
+      return { rounds, seconds: 10 };
+    } },
+  { id: "capital-rush", title: "Capital Rush", cat: "world", engine: "sprint", tagline: "45 seconds of capital cities",
+    how: "Name as many capitals as you can in 45 seconds. Three in a row starts a combo worth extra points.",
+    build(r) {
+      const pool = D.COUNTRIES.filter(c => c.capital);
+      return { seconds: 45, items: shuffle(r, pool).map(c => {
+        const near = pool.filter(o => o !== c && o.continent === c.continent);
+        const wrong = sample(r, near.length >= 3 ? near : pool.filter(o => o !== c), 3);
+        return { ask: "Capital of", text: c.name, img: flag(c.iso), choices: shuffle(r, [c.capital, ...wrong.map(o => o.capital)]), answer: c.capital };
+      }) };
+    } },
+  { id: "flag-frenzy", title: "Flag Frenzy", cat: "world", engine: "sprint", tagline: "Name the flag, fast",
+    how: "Flags flash up for 45 seconds. Pick the country — neighbours make the wrong answers tricky.",
+    build(r) {
+      return { seconds: 45, items: shuffle(r, D.COUNTRIES).map(c => {
+        const near = D.COUNTRIES.filter(o => o !== c && o.continent === c.continent);
+        const wrong = sample(r, near, 3);
+        return { ask: "Whose flag?", img: flag(c.iso, 320), big: true, choices: shuffle(r, [c.name, ...wrong.map(o => o.name)]), answer: c.name };
+      }) };
+    } },
+  { id: "world-window", title: "World Window", cat: "world", engine: "peek", tagline: "Which country is this?",
+    how: "A photo uncovers itself tile by tile. Name the country as early as you can — every new tile costs points.",
+    build(r) {
+      const spot = pick(r, LANDMARKS);
+      const country = COUNTRY_BY_NAME[spot.country];
+      return { image: spot.image, answer: spot.country, aliases: aliasesFor(spot.country), hint: `${country?.continent || "Somewhere on Earth"} · ${spot.country.length} letters`,
+        options: D.COUNTRIES.map(c => c.name), round: true, reveal: `${spot.name}, ${spot.country}`, credit: spot.credit };
+    } },
+
+  // ---------------- Film ----------------
+  { id: "box-office-bet", title: "Box Office Bet", cat: "film", engine: "duel", tagline: "Which film made more?",
+    how: "Six film face-offs. Pick the bigger worldwide box office. They get closer as you go.",
+    build(r) {
+      const pool = D.FILMS.filter(f => f.gross);
+      return { seconds: 10, rounds: duelRounds(r, pool, 6, f => f.gross, ratioBand(1.1, 1.35, 2), (a, b) => ({
+        prompt: "Bigger worldwide box office?",
+        items: [a, b].map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross) }))
+      })) };
+    } },
+  { id: "release-run", title: "Release Run", cat: "film", engine: "sort", tagline: "Oldest film first",
+    how: "Drag five films into release order, oldest at the top. Close counts: every correctly ordered pair scores.",
+    build(r) {
+      const items = distinctBy(r, D.FILMS, 5, f => f.year).map(f => ({ label: f.title, value: f.year, display: String(f.year) }));
+      return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
+    } },
+  { id: "poster-peek", title: "Poster Peek", cat: "film", engine: "peek", tagline: "Guess the hidden poster",
+    how: "A film poster uncovers itself tile by tile. Type the film — the sooner you get it, the more you score.",
+    build(r) {
+      const film = pick(r, POSTERS);
+      return { image: film.image, answer: film.title, aliases: film.aliases || [], hint: `Released ${film.year}`, options: D.FILMS.map(f => f.title), reveal: `${film.title} (${film.year})` };
+    } },
+  { id: "box-office-blitz", title: "Box Office Blitz", cat: "film", engine: "sort", tagline: "Rank five blockbusters",
+    how: "Rank five films by worldwide box office, biggest at the top.",
+    build(r) {
+      const pool = D.FILMS.filter(f => f.gross);
+      let chosen = sample(r, pool, 5);
+      for (let i = 0; i < 300; i++) {
+        const values = chosen.map(f => f.gross).sort((a, b) => a - b);
+        if (values.every((v, k) => k === 0 || v / values[k - 1] >= 1.06)) break;
+        chosen = sample(r, pool, 5);
+      }
+      const items = chosen.map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross) }));
+      return { items: scrambledOrder(r, items, x => x.value, false), asc: false, prompt: "Biggest at the top", seconds: 60 };
+    } },
+
+  // ---------------- Games ----------------
+  { id: "rating-battle", title: "Rating Battle", cat: "games", engine: "duel", tagline: "Which game did critics prefer?",
+    how: "Six video game face-offs. Pick the higher Metacritic score (best-known platform).",
+    build(r) {
+      const pool = D.VIDEO_GAMES.filter(g => g.score);
+      return { seconds: 10, rounds: duelRounds(r, pool, 6, g => g.score, (x, y, band) => {
+        const gap = Math.abs(x - y);
+        if (gap < 3) return false;
+        return band === "easy" ? gap >= 8 : band === "medium" ? gap >= 4 : band === "hard" ? gap <= 5 : true;
+      }, (a, b) => ({ prompt: "Higher critic score?", items: [a, b].map(g => ({ label: g.title, sub: String(g.year), value: g.score, display: String(g.score) })) })) };
+    } },
+  { id: "release-quest", title: "Release Quest", cat: "games", engine: "sort", tagline: "Put gaming history in order",
+    how: "Drag five video games into release order, oldest at the top.",
+    build(r) {
+      const items = distinctBy(r, D.VIDEO_GAMES, 5, g => g.year).map(g => ({ label: g.title, value: g.year, display: String(g.year) }));
+      return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
+    } },
+  { id: "cover-peek", title: "Cover Peek", cat: "games", engine: "peek", tagline: "Guess the hidden game cover",
+    how: "A game cover uncovers itself tile by tile. Type the game before it's fully revealed.",
+    build(r) {
+      const game = pick(r, D.GAME_COVERS);
+      const options = [...new Set([...D.VIDEO_GAMES.map(g => g.title), ...D.GAME_COVERS.map(g => g.answer), "Minecraft"])];
+      return { image: game.image, answer: game.answer, aliases: [], hint: game.hint, options, reveal: game.answer };
+    } },
+
+  // ---------------- Music ----------------
+  { id: "album-peek", title: "Album Peek", cat: "music", engine: "peek", tagline: "Name the hidden album",
+    how: "An album cover uncovers itself tile by tile. Type the album title as early as you can.",
+    build(r) {
+      const album = pick(r, ALBUMS);
+      return { image: album.image, answer: album.title, aliases: album.aliases || [], hint: `${album.artist} · ${album.year}`, options: ALBUMS.map(a => a.title), square: true, reveal: `${album.title} — ${album.artist} (${album.year})` };
+    } },
+  { id: "whos-the-artist", title: "Who's the Artist?", cat: "music", engine: "clues", tagline: "Fewer facts, more points",
+    how: "Four mystery musicians. Facts appear one at a time — guess early for the most points.",
+    build(r) { return { title: "Who am I?", ladder: true, rounds: sample(r, D.ARTISTS, 4), options: D.ARTISTS.map(a => a.answer) }; } },
+  { id: "lyric-line", title: "Lyric Line", cat: "music", engine: "clues", tagline: "Songs from what they're about",
+    how: "Four songs described in plain words. Name each one — the artist hint costs a few points.",
+    build(r) { return { title: "Name the song", ladder: false, rounds: sample(r, D.SONGS, 4).map(s => ({ prompt: s.prompt, answer: s.answer, hint: `By ${s.hint}` })), options: D.SONGS.map(s => s.answer) }; } },
+
+  // ---------------- Words ----------------
+  { id: "anagram-sprint", title: "Anagram Sprint", cat: "words", engine: "anagram", tagline: "Unscramble five words",
+    how: "Unscramble five words in 90 seconds. Tap letters or type. Hints cost 5 points.",
+    build(r) {
+      const by = n => D.ANAGRAMS.filter(w => w.length === n);
+      const words = [...sample(r, by(5), 2), ...sample(r, by(6), 2), ...sample(r, by(7), 1)];
+      return { seconds: 90, words: words.map(w => {
+        let s = shuffle(r, [...w]);
+        for (let i = 0; i < 8 && s.join("") === w; i++) s = shuffle(r, [...w]);
+        return { word: w.toUpperCase(), letters: s.map(c => c.toUpperCase()) };
+      }) };
+    } },
+  { id: "cipher-six", title: "Cipher Six", cat: "words", engine: "cipher", tagline: "Crack a six-letter code",
+    how: "Five checks to crack the word. Right letters in the right place lock in; letters not in the word go dark.",
+    build(r) { return pick(r, D.CIPHERS); } },
+  { id: "triple-link", title: "Triple Link", cat: "words", engine: "clues", tagline: "One word links all three",
+    how: "Find the one word that fits all three clues. Four rounds.",
+    build(r) {
+      return { title: "What links these?", ladder: false, showAll: true, rounds: sample(r, D.LINKS, 4).map(l => ({ clues: l.clues, answer: l.answer, hint: `${l.answer.length} letters, starts with ${l.answer[0]}` })) };
+    } },
+  { id: "clue-drop", title: "Clue Drop", cat: "words", engine: "clues", tagline: "Riddles with falling clues",
+    how: "Four riddles. Each extra clue makes it easier — and cheaper.",
+    build(r) { return { title: "What am I?", ladder: true, rounds: sample(r, D.CLUE_DROPS, 4) }; } },
+
+  // ---------------- Numbers ----------------
+  { id: "target-stack", title: "Target Stack", cat: "numbers", engine: "target", tagline: "Hit the number",
+    how: "Combine the tiles with + − × ÷ to hit the target. Three rounds, each bigger than the last. Close still scores.",
+    build(r) {
+      const rounds = [4, 5, 6].map((count, k) => {
+        for (let tries = 0; tries < 500; tries++) {
+          const bigs = k === 0 ? [] : sample(r, [25, 50, 75, 100], k);
+          const nums = [...bigs, ...Array.from({ length: count - bigs.length }, () => int(r, 1, 10))];
+          let pool = shuffle(r, nums).slice(0, int(r, Math.min(3, count), count));
+          let value = pool[0], steps = 0;
+          for (const n of pool.slice(1)) {
+            const ops = ["+", "-", "×", "÷"].filter(op => op !== "÷" || value % n === 0).filter(op => op !== "-" || value > n).filter(op => op !== "×" || value * n < 1000);
+            const op = pick(r, ops);
+            value = op === "+" ? value + n : op === "-" ? value - n : op === "×" ? value * n : value / n; steps++;
+          }
+          const [lo, hi] = [[10, 99], [50, 300], [100, 999]][k];
+          if (steps >= 2 && value >= lo && value <= hi && !nums.includes(value)) return { nums: shuffle(r, nums), target: value };
+        }
+        return { nums: [2, 3, 5, 7], target: 41 };
+      });
+      return { rounds, seconds: 75 };
+    } },
+  { id: "quick-maths", title: "Quick Maths", cat: "numbers", engine: "sprint", tagline: "45 seconds of mental maths",
+    how: "Sums get harder the longer you last. Combos of three or more score extra.",
+    build(r) {
+      return { seconds: 45, items: Array.from({ length: 70 }, (_, i) => {
+        let text, answer;
+        if (i < 5) { const a = int(r, 2, 20), b = int(r, 2, 20); text = `${a} + ${b}`; answer = a + b; }
+        else if (i < 10) { const a = int(r, 12, 40), b = int(r, 2, 11); text = `${a} − ${b}`; answer = a - b; }
+        else if (i < 18) { const a = int(r, 3, 9), b = int(r, 3, 12); text = `${a} × ${b}`; answer = a * b; }
+        else if (i < 26) { const b = int(r, 3, 9), q = int(r, 3, 12); text = `${b * q} ÷ ${b}`; answer = q; }
+        else if (i < 36) { const a = int(r, 21, 89), b = int(r, 13, 59); const plus = r() < 0.5; text = plus ? `${a} + ${b}` : `${a + b} − ${b}`; answer = plus ? a + b : a; }
+        else { const a = int(r, 3, 12), b = int(r, 3, 12), c = int(r, 2, 30); text = `${a} × ${b} + ${c}`; answer = a * b + c; }
+        const wrong = new Set();
+        for (const d of shuffle(r, [1, -1, 2, -2, 10, -10, 3, -3])) { if (wrong.size === 3) break; if (answer + d > 0) wrong.add(answer + d); }
+        return { ask: "Quick!", text, choices: shuffle(r, [answer, ...wrong].map(String)), answer: String(answer), mono: true };
+      }) };
+    } },
+  { id: "pattern-pulse", title: "Pattern Pulse", cat: "numbers", engine: "quiz", tagline: "What comes next?",
+    how: "Four sequences. Spot the rule and pick the next term. Faster answers score more.",
+    build(r) { return { rounds: shuffle(r, PATTERN_MAKERS).slice(0, 4).map(make => make(r)) }; } },
+
+  // ---------------- Mind ----------------
+  { id: "colour-clash", title: "Colour Clash", cat: "mind", engine: "sprint", tagline: "Don't read the word",
+    how: "Colour words in the wrong ink. Follow the rule shown — ink or word — for 40 seconds.",
+    build(r) {
+      const names = Object.keys(INK);
+      return { seconds: 40, items: Array.from({ length: 80 }, (_, i) => {
+        const word = pick(r, names);
+        const ink = r() < 0.25 ? word : pick(r, names.filter(n => n !== word));
+        const rule = i > 4 && r() < 0.3 ? "word" : "ink";
+        const answer = rule === "ink" ? ink : word;
+        const others = sample(r, names.filter(n => n !== word && n !== ink), 4 - new Set([word, ink]).size);
+        return { ask: rule === "ink" ? "Tap the INK colour" : "Tap what the WORD says", colorWord: word, ink, choices: shuffle(r, [...new Set([word, ink]), ...others]), answer, swatches: true };
+      }) };
+    } },
+  { id: "memory-grid", title: "Memory Grid", cat: "mind", engine: "memory", tagline: "Remember the glowing tiles",
+    how: "Tiles glow for a moment. Tap them back from memory. Five levels; two wrong taps end a level.",
+    build(r) {
+      return { levels: [[4, 3], [4, 4], [5, 5], [5, 6], [5, 7]].map(([size, n]) => ({ size, cells: sample(r, [...Array(size * size).keys()], n) })) };
+    } },
+  { id: "odd-orbit", title: "Odd Orbit", cat: "mind", engine: "quiz", tagline: "Spot the one that doesn't belong",
+    how: "Four sets of four. Find the odd one out. Faster answers score more.",
+    build(r) { return { rounds: sample(r, D.ODD, 4).map(q => ({ ...q, choices: shuffle(r, q.choices) })) }; } },
+
+  // ---------------- Knowledge ----------------
+  { id: "timeline", title: "Timeline", cat: "knowledge", engine: "sort", tagline: "Put history in order",
+    how: "Drag five moments from history into order, earliest at the top.",
+    build(r) {
+      const items = distinctBy(r, D.EVENTS, 5, e => e.year, 1).map(e => ({ label: e.text, value: e.year, display: String(e.year) }));
+      return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Earliest at the top", seconds: 75 };
+    } },
+  { id: "time-machine", title: "Time Machine", cat: "knowledge", engine: "yearguess", tagline: "Guess the year",
+    how: "Five things from film, games, music, books and history. Dial in the year — every year off costs points.",
+    build(r) {
+      const film = pick(r, D.FILMS.filter(f => f.year >= 1970));
+      const game = pick(r, D.VIDEO_GAMES.filter(g => g.year >= 1975));
+      const album = pick(r, ALBUMS);
+      const book = pick(r, D.BOOKS.filter(b => b.year >= 1900));
+      const event = pick(r, D.EVENTS.filter(e => e.year >= 1900));
+      return { rounds: shuffle(r, [
+        { kind: "Film", label: film.title, year: film.year, min: 1960, max: 2025 },
+        { kind: "Video game", label: game.title, year: game.year, min: 1970, max: 2025 },
+        { kind: "Album", label: `${album.title} — ${album.artist}`, year: album.year, min: 1960, max: 2025 },
+        { kind: "Book", label: `${book.title} — ${book.author}`, year: book.year, min: 1900, max: 2025 },
+        { kind: "History", label: event.text, year: event.year, min: 1900, max: 2025 }
+      ]) };
+    } },
+  { id: "element-sprint", title: "Element Sprint", cat: "knowledge", engine: "sprint", tagline: "Symbols against the clock",
+    how: "Match chemical symbols and names for 45 seconds. Combos score extra.",
+    build(r) {
+      return { seconds: 45, items: shuffle(r, D.ELEMENTS).flatMap(e => {
+        const wrong = sample(r, D.ELEMENTS.filter(o => o !== e), 3);
+        return r() < 0.5
+          ? [{ ask: "Which element is", text: e.sym, mono: true, choices: shuffle(r, [e.name, ...wrong.map(o => o.name)]), answer: e.name }]
+          : [{ ask: "Symbol for", text: e.name, choices: shuffle(r, [e.sym, ...wrong.map(o => o.sym)]), answer: e.sym, mono: true }];
+      }) };
+    } },
+  { id: "shelf-run", title: "Shelf Run", cat: "knowledge", engine: "sort", tagline: "Books in publication order",
+    how: "Drag five books into publication order, oldest at the top.",
+    build(r) {
+      const items = distinctBy(r, D.BOOKS, 5, b => b.year, 1).map(b => ({ label: b.title, sub: b.author, value: b.year, display: String(b.year) }));
+      return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
+    } },
+  { id: "passage-hunt", title: "Passage Hunt", cat: "knowledge", engine: "clues", tagline: "Name the book from its story",
+    how: "Four books described in a line. Name each one — the author hint costs a few points.",
+    build(r) {
+      return { title: "Name the book", ladder: false, rounds: sample(r, D.PASSAGES, 4).map(p => ({ prompt: p.prompt, answer: p.answer, hint: `By ${p.hint}` })),
+        options: [...new Set([...D.BOOKS.map(b => b.title), ...D.PASSAGES.map(p => p.answer)])] };
+    } },
+  { id: "character-file", title: "Character File", cat: "knowledge", engine: "clues", tagline: "Who's in the case file?",
+    how: "Four characters from books. Facts appear one at a time — guess early for the most points.",
+    build(r) { return { title: "Who am I?", ladder: true, rounds: sample(r, D.CHARACTERS, 4), options: D.CHARACTERS.map(c => c.answer) }; } }
+];
+
+const INK = { Red: "#e8384f", Blue: "#2f6bff", Green: "#14a05a", Yellow: "#f2c200", Purple: "#8b5cf6", Orange: "#ff7a00" };
+
+// ---------- procedural sequences for Pattern Pulse ----------
+function numberChoices(r, answer, extras) {
+  const set = new Set([answer]);
+  for (const v of shuffle(r, extras)) { if (set.size === 4) break; if (v > 0 && Number.isInteger(v)) set.add(v); }
+  for (let d = 1; set.size < 4; d++) { set.add(answer + d); if (set.size < 4 && answer - d > 0) set.add(answer - d); }
+  return shuffle(r, [...set].map(String));
+}
+const PATTERN_MAKERS = [
+  r => { const a = int(r, 2, 30), d = int(r, 3, 13); const s = [0, 1, 2, 3, 4].map(k => a + d * k); const ans = a + d * 5;
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [ans + d, ans - 1, ans + 1, ans - d + 2]), explanation: `Add ${d} each time.` }; },
+  r => { const a = int(r, 1, 6), m = int(r, 2, 3); const s = [0, 1, 2, 3].map(k => a * m ** k); const ans = a * m ** 4;
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [s[3] * 2 + a, ans + m, ans - s[3], s[3] + (s[3] - s[2])]), explanation: `Multiply by ${m} each time.` }; },
+  r => { const a = int(r, 1, 9), d = int(r, 1, 4); const s = [a]; for (let k = 1; k < 5; k++) s.push(s[k - 1] + d * k); const ans = s[4] + d * 5;
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [s[4] + d * 4, ans + d, ans + 1, ans - 2]), explanation: `The gap grows by ${d} each step.` }; },
+  r => { const c = int(r, 0, 6), start = int(r, 1, 4); const s = [0, 1, 2, 3, 4].map(k => (start + k) ** 2 + c); const ans = (start + 5) ** 2 + c;
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [ans + 2, ans - 2, s[4] + (s[4] - s[3]), ans + 1]), explanation: c ? `Square numbers plus ${c}.` : "Square numbers." }; },
+  r => { const a = int(r, 1, 5), b = int(r, 2, 6); const s = [a, b]; for (let k = 2; k < 6; k++) s.push(s[k - 1] + s[k - 2]); const ans = s[4] + s[5];
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [ans + 1, s[5] * 2, ans - s[3], ans - 1]), explanation: "Each term is the sum of the two before it." }; },
+  r => { const a = int(r, 2, 9), up = int(r, 5, 12), down = int(r, 1, up - 2); const s = [a]; for (let k = 1; k < 6; k++) s.push(k % 2 ? s[k - 1] + up : s[k - 1] - down); const ans = s[5] - down;
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [s[5] + up, ans + 1, s[5] - up, ans - 1]), explanation: `Add ${up}, then take away ${down}, again and again.` }; },
+  r => { const a = int(r, 1, 4); const s = [a]; for (let k = 1; k < 5; k++) s.push(s[k - 1] * 2 + 1); const ans = s[4] * 2 + 1;
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [s[4] * 2, ans + 2, s[4] * 2 - 1, ans + 1]), explanation: "Double it and add one." }; },
+  r => { const step = int(r, 2, 4), start = int(r, 0, 25 - step * 5); const L = k => String.fromCharCode(65 + start + step * k);
+    const ans = L(5); const opts = new Set([ans, L(4), String.fromCharCode(ans.charCodeAt(0) + 1), String.fromCharCode(ans.charCodeAt(0) - 1)]);
+    return { prompt: "Which letter comes next?", sequence: [0, 1, 2, 3, 4].map(L).concat("?"), answer: ans, choices: shuffle(r, [...opts]), explanation: `Skip forward ${step} letters each time.` }; },
+  r => { const start = int(r, 0, 9); const L = k => String.fromCharCode(65 + start + k * (k + 1) / 2);
+    const ans = L(5); const opts = new Set([ans, String.fromCharCode(ans.charCodeAt(0) + 1), String.fromCharCode(ans.charCodeAt(0) - 1), String.fromCharCode(ans.charCodeAt(0) - 2)]);
+    return { prompt: "Which letter comes next?", sequence: [0, 1, 2, 3, 4].map(L).concat("?"), answer: ans, choices: shuffle(r, [...opts]), explanation: "Move forward 1, 2, 3, 4, then 5 letters." }; },
+  r => { const primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53]; const k = int(r, 0, primes.length - 6); const s = primes.slice(k, k + 5); const ans = primes[k + 5];
+    return { prompt: "What comes next?", sequence: [...s.map(String), "?"], answer: String(ans), choices: numberChoices(r, ans, [ans + 1, ans - 1, ans + 2, s[4] + 2]).map(String), explanation: "Prime numbers in order." }; }
+];
+
+// =================== engines ===================
+const hud = stats => `<div class="hud">${stats.map(([label, value, key]) => `<div><b data-hud="${key}">${value}</b><span>${label}</span></div>`).join("")}</div>`;
+const CLOCK = `<div class="clock" aria-hidden="true"><i></i><span></span></div>`;
+function ticker(host) {
+  const bar = $(".clock i", host), label = $(".clock span", host), box = $(".clock", host);
+  let last = -1;
+  return (left, total) => {
+    if (!bar) return;
+    bar.style.transform = `scaleX(${left / total})`;
+    const s = Math.ceil(left / 1000);
+    if (s !== last) { label.textContent = `${s}s`; last = s; if (s <= 3 && s > 0) sfx("tick"); }
+    box.classList.toggle("low", left < 4000);
+  };
+}
+const setHud = (host, key, value) => { const el = host.querySelector(`[data-hud="${key}"]`); if (el) el.textContent = value; };
+
+function answerBox(placeholder, withHint = true) {
+  return `<form class="answer" autocomplete="off"><div class="answer-field"><input name="guess" type="text" inputmode="text" enterkeyhint="go" autocapitalize="words" spellcheck="false" placeholder="${esc(placeholder)}" aria-label="Your answer"><div class="suggest" role="listbox"></div></div><button class="btn primary" type="submit">Guess</button></form>${withHint ? "" : ""}`;
+}
+// Wires the text box: live suggestions, auto-accept on an exact match, Enter to guess.
+function wireAnswer(host, { pool = [], accept, onGuess }) {
+  const form = $(".answer", host), input = $("input", form), list = $(".suggest", form);
+  let active = -1;
+  const close = () => { list.innerHTML = ""; list.classList.remove("open"); active = -1; };
+  const submit = value => { close(); if (!value.trim()) return; onGuess(value); };
+  input.addEventListener("input", () => {
+    if (accept(input.value) === "exact") { submit(input.value); return; }
+    const found = pool.length ? suggestions(input.value, pool) : [];
+    list.innerHTML = found.map((s, i) => `<button type="button" role="option" data-v="${esc(s)}" id="sg${i}">${esc(s)}</button>`).join("");
+    list.classList.toggle("open", found.length > 0); active = -1;
+  });
+  input.addEventListener("keydown", e => {
+    const options = $$("button", list);
+    if (!options.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); active = (active + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      options.forEach((o, i) => o.classList.toggle("active", i === active));
+    } else if (e.key === "Enter" && active >= 0) { e.preventDefault(); submit(options[active].dataset.v); }
+    else if (e.key === "Escape") close();
+  });
+  list.addEventListener("pointerdown", e => { const b = e.target.closest("button"); if (b) { e.preventDefault(); submit(b.dataset.v); } });
+  form.addEventListener("submit", e => { e.preventDefault(); submit(input.value); });
+  return { input, clear() { input.value = ""; close(); }, focus() { if (matchMedia("(pointer: fine)").matches) input.focus({ preventScroll: true }); } };
+}
+
+export const ENGINES = {
+  duel(host, p, api) {
+    let i = 0, total = 0, clock = null, busy = false; const lines = [];
+    const per = 100 / p.rounds.length, limit = (p.seconds || 10) * 1000;
+    api.answers = () => p.rounds.map(x => { const w = x.items[0].value > x.items[1].value ? x.items[0] : x.items[1]; return `${x.prompt} ${w.label} (${w.display})`; });
+    const draw = () => {
+      if (i >= p.rounds.length) return api.finish(total, lines);
+      const round = p.rounds[i];
+      host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
+        <div class="duel"><h3 class="ask">${esc(round.prompt)}</h3><div class="duel-row">${round.items.map((it, k) => `
+          <button class="duel-card" type="button" data-k="${k}"><span class="key-hint">${k ? "→" : "←"}</span>${it.img ? `<img src="${esc(it.img)}" alt="" draggable="false">` : ""}
+          <strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}<span class="duel-val">?</span></button>${k === 0 ? `<span class="vs">VS</span>` : ""}`).join("")}
+        </div></div>`;
+      busy = false;
+      clock = timer(limit, { onTick: ticker(host), onEnd: () => choose(-1) });
+      $$(".duel-card", host).forEach(b => b.addEventListener("click", () => choose(+b.dataset.k)));
+    };
+    const choose = k => {
+      if (busy) return; busy = true; clock.stop();
+      const round = p.rounds[i], best = round.items[0].value > round.items[1].value ? 0 : 1, good = k === best;
+      const pts = good ? speedPoints(per, clock.elapsed(), limit) : 0; total += pts;
+      $$(".duel-card", host).forEach((card, idx) => {
+        card.disabled = true; card.querySelector(".duel-val").textContent = round.items[idx].display;
+        card.classList.add(idx === best ? "win" : "lose"); if (idx === k) card.classList.add(good ? "good" : "bad");
+      });
+      setHud(host, "pts", Math.round(total));
+      api.feedback(good, good ? `+${Math.round(pts)}` : k < 0 ? "Too slow!" : "Nope");
+      const w = round.items[best], l = round.items[1 - best];
+      lines.push(`${good ? "✓" : "✗"} ${w.label} ${w.display} · ${l.label} ${l.display}`);
+      api.later(() => { i++; draw(); }, 1250);
+    };
+    api.onKey = e => { if (e.key === "ArrowLeft" || e.key === "1") choose(0); if (e.key === "ArrowRight" || e.key === "2") choose(1); };
+    draw();
+    return () => clock?.stop();
+  },
+
+  sprint(host, p, api) {
+    let idx = 0, score = 0, correct = 0, combo = 0, bestCombo = 0, lockUntil = 0, ended = false; const misses = [];
+    api.answers = () => [`You had ${p.seconds} seconds — answers appear after each pick.`];
+    host.innerHTML = `${hud([["Score", 0, "score"], ["Correct", 0, "correct"], ["Combo", "–", "combo"]])}${CLOCK}
+      <div class="sprint"><p class="ask"></p><div class="sprint-prompt"></div><div class="choices grid2"></div></div>`;
+    const ask = $(".ask", host), prompt = $(".sprint-prompt", host), box = $(".choices", host);
+    const preload = n => { for (let k = 1; k <= n; k++) { const it = p.items[(idx + k) % p.items.length]; if (it.img) { const im = new Image(); im.src = it.img; } } };
+    const show = () => {
+      const it = p.items[idx % p.items.length];
+      ask.textContent = it.ask || "";
+      prompt.className = `sprint-prompt${it.big ? " big" : ""}${it.mono ? " mono" : ""}`;
+      prompt.innerHTML = it.colorWord ? `<span class="clash" style="color:${INK[it.ink]}">${esc(it.colorWord.toUpperCase())}</span>`
+        : `${it.img ? `<img src="${esc(it.img)}" alt="${it.text ? "" : "Flag to identify"}" draggable="false">` : ""}${it.text ? `<strong>${esc(it.text)}</strong>` : ""}`;
+      box.innerHTML = it.choices.map((c, k) => `<button class="choice${it.mono ? " mono" : ""}" type="button" data-c="${esc(c)}"><kbd>${k + 1}</kbd>${it.swatches ? `<i class="swatch" style="background:${INK[c]}"></i>` : ""}<span>${esc(c)}</span></button>`).join("");
+      $$(".choice", box).forEach(b => b.addEventListener("click", () => choose(b.dataset.c, b)));
+      preload(3);
+    };
+    const end = () => {
+      if (ended) return; ended = true; clock.stop();
+      api.finish(score, [`${correct} correct · best combo ${bestCombo}`, ...misses.slice(0, 8)]);
+    };
+    const choose = (value, button) => {
+      if (ended || performance.now() < lockUntil) return;
+      const it = p.items[idx % p.items.length], good = value === it.answer;
+      if (good) {
+        correct++; combo++; bestCombo = Math.max(bestCombo, combo);
+        const gain = combo >= 3 ? 12 : 8; score = Math.min(100, score + gain);
+        sfx(combo >= 3 && combo % 3 === 0 ? "combo" : "good");
+        api.feedback(true, combo >= 3 ? `+${gain} 🔥${combo}` : `+${gain}`, true);
+      } else {
+        combo = 0; sfx("bad"); lockUntil = performance.now() + 650;
+        button?.classList.add("bad"); $$(".choice", box).find(b => b.dataset.c === it.answer)?.classList.add("good");
+        host.querySelector(".sprint").classList.add("shake"); api.later(() => host.querySelector(".sprint")?.classList.remove("shake"), 400);
+        misses.push(`✗ ${it.colorWord ? `${it.ask}: ${it.colorWord} in ${it.ink}` : `${it.ask} ${it.text || "this flag"}`} → ${it.answer}`);
+      }
+      setHud(host, "score", score); setHud(host, "correct", correct); setHud(host, "combo", combo >= 2 ? `×${combo}` : "–");
+      idx++;
+      if (score >= 100) return end();
+      api.later(show, good ? 90 : 650);
+    };
+    api.onKey = e => { const n = Number(e.key); if (n >= 1 && n <= 4) { const b = $$(".choice", box)[n - 1]; if (b) choose(b.dataset.c, b); } };
+    const clock = timer(p.seconds * 1000, { onTick: ticker(host), onEnd: end });
+    show();
+    return () => clock.stop();
+  },
+
+  sort(host, p, api) {
+    let items = [...p.items], done = false;
+    const sorted = [...p.items].sort((a, b) => p.asc ? a.value - b.value : b.value - a.value);
+    api.answers = () => sorted.map(x => `${x.label} — ${x.display}`);
+    host.innerHTML = `${hud([["Items", items.length, "n"], ["Goal", p.asc ? "Oldest on top" : "Biggest on top", "o"]])}${CLOCK}
+      <div class="sorter"><h3 class="ask">${esc(p.prompt)}</h3><ol class="sort-list"></ol><button class="btn primary wide" type="button" data-lock>Lock in order</button></div>`;
+    const list = $(".sort-list", host);
+    const draw = () => {
+      list.innerHTML = items.map((it, k) => `<li class="sort-item" data-k="${k}"><span class="grip" aria-hidden="true">⋮⋮</span><span class="sort-text"><strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span>
+        <span class="sort-moves"><button type="button" data-up="${k}" aria-label="Move ${esc(it.label)} up" ${k === 0 ? "disabled" : ""}>↑</button><button type="button" data-down="${k}" aria-label="Move ${esc(it.label)} down" ${k === items.length - 1 ? "disabled" : ""}>↓</button></span></li>`).join("");
+      $$("[data-up]", list).forEach(b => b.addEventListener("click", () => move(+b.dataset.up, -1)));
+      $$("[data-down]", list).forEach(b => b.addEventListener("click", () => move(+b.dataset.down, 1)));
+    };
+    const move = (k, d) => { const t = k + d; if (done || t < 0 || t >= items.length) return; [items[k], items[t]] = [items[t], items[k]]; sfx("tap"); draw(); list.children[t]?.querySelector(d < 0 ? "[data-up]" : "[data-down]")?.focus({ preventScroll: true }); };
+    // Pointer dragging: the row follows the finger and swaps past neighbours' midpoints.
+    let drag = null;
+    list.addEventListener("pointerdown", e => {
+      const li = e.target.closest(".sort-item"); if (!li || done || e.target.closest("button")) return;
+      e.preventDefault(); li.setPointerCapture(e.pointerId);
+      drag = { li, k: +li.dataset.k, startY: e.clientY, offset: 0 }; li.classList.add("dragging");
+    });
+    list.addEventListener("pointermove", e => {
+      if (!drag) return;
+      const dy = e.clientY - drag.startY; drag.li.style.transform = `translateY(${dy}px)`;
+      const rows = $$(".sort-item", list), h = drag.li.offsetHeight + 8;
+      const target = clamp(drag.k + Math.round(dy / h), 0, items.length - 1);
+      rows.forEach((row, k) => {
+        if (row === drag.li) return;
+        const shift = drag.k < target && k > drag.k && k <= target ? -h : drag.k > target && k < drag.k && k >= target ? h : 0;
+        row.style.transform = shift ? `translateY(${shift}px)` : "";
+      });
+      drag.target = target;
+    });
+    const drop = () => {
+      if (!drag) return;
+      const { k, target } = drag; drag = null;
+      if (target !== undefined && target !== k) { const [it] = items.splice(k, 1); items.splice(target, 0, it); sfx("drop"); }
+      draw();
+    };
+    list.addEventListener("pointerup", drop); list.addEventListener("pointercancel", drop);
+    const lock = () => {
+      if (done) return; done = true; clock.stop();
+      let good = 0, pairs = 0;
+      for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++) { pairs++; if (p.asc ? items[a].value < items[b].value : items[a].value > items[b].value) good++; }
+      const score = 100 * good / pairs;
+      list.innerHTML = items.map((it, k) => `<li class="sort-item ${it === sorted[k] ? "right" : "wrong"}"><span class="grip">${it === sorted[k] ? "✓" : "✗"}</span><span class="sort-text"><strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span><b class="sort-val">${esc(it.display)}</b></li>`).join("");
+      $("[data-lock]", host).remove();
+      api.feedback(score >= 60, score === 100 ? "Perfect!" : `${good}/${pairs} pairs`);
+      api.later(() => api.finish(score, sorted.map((x, k) => `${k + 1}. ${x.label} — ${x.display}`)), 1700);
+    };
+    $("[data-lock]", host).addEventListener("click", lock);
+    const clock = timer((p.seconds || 60) * 1000, { onTick: ticker(host), onEnd: lock });
+    draw();
+    return () => clock.stop();
+  },
+
+  peek(host, p, api) {
+    const TILES = 64; const order = shuffle(rng(p.image), [...Array(TILES).keys()]);
+    let open = 5, score = 100, misses = 0, hint = false, done = false, auto = null, loaded = false;
+    const MAX_MISSES = 5;
+    api.answers = () => [p.reveal || p.answer];
+    host.innerHTML = `${hud([["Points", score, "pts"], ["Misses left", MAX_MISSES, "miss"], ["Tiles", `${open}/${TILES}`, "tiles"]])}
+      <div class="peek ${p.round ? "round" : ""} ${p.square ? "square" : ""}"><img src="${esc(p.image)}" alt="Hidden picture" draggable="false" referrerpolicy="no-referrer">
+      <div class="tiles">${Array.from({ length: TILES }, (_, k) => `<i data-t="${k}"></i>`).join("")}</div><div class="peek-wait">Loading picture…</div></div>
+      ${answerBox("Type your answer")}<div class="row"><button class="btn" type="button" data-more>Reveal more −6</button><button class="btn" type="button" data-hint>Hint −10</button></div>
+      <p class="hint-line" hidden></p><p class="note">Tiles keep opening every few seconds, each costing 2 points. Typos are forgiven.</p>`;
+    const tiles = $$(".tiles i", host);
+    const paint = () => {
+      tiles.forEach(t => t.classList.toggle("open", order.indexOf(+t.dataset.t) < open));
+      setHud(host, "pts", Math.round(score)); setHud(host, "tiles", `${open}/${TILES}`); setHud(host, "miss", MAX_MISSES - misses);
+    };
+    const showHint = (free = false) => { if (hint) return; hint = true; if (!free) score = Math.max(10, score - 10); const h = $(".hint-line", host); h.hidden = false; h.textContent = `Hint: ${p.hint}`; $("[data-hint]", host).disabled = true; paint(); };
+    const finish = (pts, good) => {
+      if (done) return; done = true; clearInterval(auto); open = TILES; paint();
+      api.feedback(good, good ? `+${Math.round(pts)}` : "Out of guesses");
+      const lines = [p.reveal || p.answer]; if (p.credit) lines.push(`Photo: Wikipedia / Wikimedia Commons`);
+      api.later(() => api.finish(pts, lines, p.credit ? { link: p.credit } : null), 1100);
+    };
+    const field = wireAnswer(host, { pool: p.options || [], accept: v => judge(v, [p.answer, ...(p.aliases || [])]), onGuess: v => {
+      if (done) return;
+      const verdict = judge(v, [p.answer, ...(p.aliases || [])]);
+      if (verdict !== "none") { sfx("good"); finish(score, true); return; }
+      misses++; score = Math.max(10, score - 10); sfx("bad"); api.feedback(false, `Not “${v}”`); field.clear();
+      $(".peek", host).classList.add("shake"); api.later(() => $(".peek", host)?.classList.remove("shake"), 400);
+      if (misses >= MAX_MISSES) finish(0, false); else paint();
+    } });
+    $("[data-more]", host).addEventListener("click", () => { if (done) return; open = Math.min(TILES, open + 4); score = Math.max(10, score - 6); sfx("tap"); paint(); });
+    $("[data-hint]", host).addEventListener("click", () => { sfx("tap"); showHint(); });
+    const start = () => {
+      if (loaded) return; loaded = true; $(".peek-wait", host)?.remove();
+      auto = setInterval(() => { if (done) return; if (open < TILES) { open++; score = Math.max(20, score - 2); paint(); } }, 3000);
+    };
+    const img = $(".peek img", host);
+    img.addEventListener("load", start, { once: true });
+    img.addEventListener("error", () => { $(".peek", host).classList.add("broken"); $(".peek-wait", host).textContent = "The picture didn't load — the hint is free."; showHint(true); loaded = true; }, { once: true });
+    if (img.complete && img.naturalWidth) start();
+    paint(); field.focus();
+    return () => clearInterval(auto);
+  },
+
+  clues(host, p, api) {
+    let i = 0, shown = 1, misses = 0, hint = false, total = 0, clock = null, done = false; const lines = [];
+    const per = 100 / p.rounds.length, LIMIT = 45000;
+    api.answers = () => p.rounds.map(x => x.answer);
+    const draw = () => {
+      if (i >= p.rounds.length) { done = true; return api.finish(total, lines); }
+      const it = p.rounds[i]; const clues = it.clues ? (p.ladder ? it.clues.slice(0, shown) : it.clues) : [];
+      host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"], p.ladder ? ["Clues", `${shown}/3`, "clues"] : ["Misses", misses, "miss"]])}${CLOCK}
+        <div class="clue-card"><h3 class="ask">${esc(p.title)}</h3>${it.prompt ? `<blockquote>${esc(it.prompt)}</blockquote>` : ""}
+        ${clues.length ? `<ol class="clue-list ${p.showAll ? "links" : ""}">${clues.map((c, k) => `<li class="${k === shown - 1 && p.ladder && k ? "new" : ""}">${esc(c)}</li>`).join("")}</ol>` : ""}
+        ${hint && it.hint ? `<p class="hint-line">${esc(it.hint)}</p>` : ""}</div>
+        ${answerBox(p.options ? "Start typing…" : "Type your answer")}
+        <div class="row">${p.ladder ? `<button class="btn" type="button" data-more ${shown >= 3 ? "disabled" : ""}>Next clue</button>` : it.hint ? `<button class="btn" type="button" data-hint ${hint ? "disabled" : ""}>Hint −8</button>` : ""}<button class="btn ghost" type="button" data-skip>Skip</button></div>`;
+      const field = wireAnswer(host, { pool: p.options || [], accept: v => judge(v, [it.answer, ...(it.aliases || [])]), onGuess: guess });
+      $("[data-more]", host)?.addEventListener("click", () => { shown = Math.min(3, shown + 1); sfx("tap"); redraw(); });
+      $("[data-hint]", host)?.addEventListener("click", () => { hint = true; sfx("tap"); redraw(); });
+      $("[data-skip]", host).addEventListener("click", () => next(false));
+      field.focus();
+    };
+    const redraw = () => { const v = $("input", host)?.value || ""; draw(); const inp = $("input", host); if (inp) inp.value = v; };
+    const startRound = () => { clock?.stop(); draw(); if (!done) clock = timer(LIMIT, { onTick: (l, t) => ticker(host)(l, t), onEnd: () => next(false, true) }); };
+    function guess(v) {
+      const it = p.rounds[i];
+      if (judge(v, [it.answer, ...(it.aliases || [])]) !== "none") {
+        const base = p.ladder ? per * [1, 0.7, 0.45][shown - 1] : per - (hint ? 8 : 0);
+        const pts = Math.max(5, base - misses * 3); total += pts; sfx("good"); api.feedback(true, `+${Math.round(pts)}`);
+        lines.push(`✓ ${it.answer}`); i++; shown = 1; misses = 0; hint = false; startRound();
+      } else {
+        misses++; sfx("bad"); api.feedback(false, `Not “${v}”`);
+        const inp = $("input", host); inp.value = ""; inp.closest(".answer").classList.add("shake"); api.later(() => inp.closest(".answer")?.classList.remove("shake"), 400);
+        setHud(host, "miss", misses);
+      }
+    }
+    function next(good, timedOut = false) {
+      const it = p.rounds[i]; lines.push(`✗ ${it.answer}`);
+      api.feedback(false, timedOut ? `Time! It was ${it.answer}` : `It was ${it.answer}`, false, 1800);
+      i++; shown = 1; misses = 0; hint = false; clock?.stop();
+      api.later(startRound, 900);
+    }
+    startRound();
+    return () => clock?.stop();
+  },
+
+  yearguess(host, p, api) {
+    let i = 0, total = 0, clock = null, busy = false; const lines = [];
+    api.answers = () => p.rounds.map(x => `${x.label} — ${x.year}`);
+    const draw = () => {
+      if (i >= p.rounds.length) return api.finish(total, lines);
+      const it = p.rounds[i]; let value = Math.round((it.min + it.max) / 2); busy = false;
+      host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
+        <div class="year-card"><span class="kind">${esc(it.kind)}</span><h3>${esc(it.label)}</h3>
+        <output class="year-out">${value}</output><input class="year-range" type="range" min="${it.min}" max="${it.max}" value="${value}" aria-label="Year">
+        <div class="year-scale"><span>${it.min}</span><span>${it.max}</span></div>
+        <div class="row center"><button class="btn" type="button" data-d="-10">−10</button><button class="btn" type="button" data-d="-1">−1</button><button class="btn" type="button" data-d="1">+1</button><button class="btn" type="button" data-d="10">+10</button></div>
+        <button class="btn primary wide" type="button" data-lock>Lock in ${value}</button><p class="year-result" aria-live="polite"></p></div>`;
+      const out = $(".year-out", host), range = $(".year-range", host), lockBtn = $("[data-lock]", host);
+      const set = v => { value = clamp(v, it.min, it.max); range.value = value; out.textContent = value; lockBtn.textContent = `Lock in ${value}`; };
+      range.addEventListener("input", () => set(+range.value));
+      $$("[data-d]", host).forEach(b => b.addEventListener("click", () => { set(value + +b.dataset.d); sfx("tap"); }));
+      const lock = () => {
+        if (busy) return; busy = true; clock.stop();
+        const off = Math.abs(value - it.year), pts = Math.max(0, 20 - off * 2); total += pts;
+        $(".year-result", host).innerHTML = `It was <b>${it.year}</b> — ${off === 0 ? "spot on!" : `${off} year${off > 1 ? "s" : ""} off`}`;
+        $$("button", host).forEach(b => { b.disabled = true; }); range.disabled = true;
+        out.classList.add(off <= 2 ? "good" : off <= 6 ? "ok" : "bad");
+        api.feedback(off <= 5, off === 0 ? "+20 Bullseye!" : `+${pts}`); sfx(off <= 5 ? "good" : "bad");
+        lines.push(`${off <= 2 ? "✓" : off <= 6 ? "≈" : "✗"} ${it.label}: ${it.year} (you said ${value})`);
+        api.later(() => { i++; draw(); }, 1700);
+      };
+      lockBtn.addEventListener("click", lock);
+      api.onKey = e => { if (e.target === range) return; if (e.key === "ArrowLeft") set(value - 1); if (e.key === "ArrowRight") set(value + 1); if (e.key === "ArrowDown") set(value - 10); if (e.key === "ArrowUp") set(value + 10); if (e.key === "Enter") lock(); };
+      clock = timer(25000, { onTick: ticker(host), onEnd: lock });
+    };
+    draw();
+    return () => clock?.stop();
+  },
+
+  target(host, p, api) {
+    let i = 0, total = 0, clock = null; const lines = [];
+    const shares = [33, 33, 34];
+    api.answers = () => p.rounds.map(x => `Target ${x.target} from ${x.nums.join(", ")}`);
+    const playRound = () => {
+      if (i >= p.rounds.length) return api.finish(total, lines);
+      const round = p.rounds[i]; let tiles = round.nums.map((v, k) => ({ id: k, v })), nextId = 100, pickA = null, op = null, history = [], best = null, busy = false, steps = [];
+      const closest = () => tiles.reduce((b, t) => Math.abs(t.v - round.target) < Math.abs(b.v - round.target) ? t : b, tiles[0]);
+      const draw = msg => {
+        const near = closest(); best = !best || Math.abs(near.v - round.target) < Math.abs(best - round.target) ? near.v : best;
+        host.innerHTML = `${hud([["Round", `${i + 1}/3`, "round"], ["Points", Math.round(total), "pts"], ["Closest", best, "best"]])}${CLOCK}
+          <div class="target-card"><span class="kind">Make</span><div class="target-num">${round.target}</div>
+          <div class="tiles-row">${tiles.map(t => `<button type="button" class="num ${pickA?.id === t.id ? "sel" : ""}" data-id="${t.id}">${t.v}</button>`).join("")}</div>
+          <div class="ops">${["+", "−", "×", "÷"].map(o => `<button type="button" class="op ${op === o ? "sel" : ""}" data-op="${o}" ${pickA ? "" : "disabled"}>${o}</button>`).join("")}</div>
+          <p class="steps">${steps.length ? steps.map(esc).join(" · ") : "Tap a number, an operation, then another number."}</p>
+          ${msg ? `<p class="hint-line">${esc(msg)}</p>` : ""}
+          <div class="row center"><button class="btn" type="button" data-undo ${history.length ? "" : "disabled"}>Undo</button><button class="btn" type="button" data-reset ${history.length ? "" : "disabled"}>Reset</button><button class="btn primary" type="button" data-lock>Lock in ${best}</button></div></div>`;
+        $$(".num", host).forEach(b => b.addEventListener("click", () => tapNum(+b.dataset.id)));
+        $$(".op", host).forEach(b => b.addEventListener("click", () => { if (!pickA) return; op = b.dataset.op; sfx("tap"); draw(); }));
+        $("[data-undo]", host).addEventListener("click", () => { const h = history.pop(); if (h) { tiles = h.tiles; steps = h.steps; pickA = null; op = null; draw(); } });
+        $("[data-reset]", host).addEventListener("click", () => { if (history.length) { tiles = history[0].tiles; steps = []; history = []; pickA = null; op = null; draw(); } });
+        $("[data-lock]", host).addEventListener("click", lock);
+      };
+      const tapNum = id => {
+        if (busy) return; const t = tiles.find(x => x.id === id);
+        if (!pickA || !op) { pickA = pickA?.id === id ? null : t; op = null; sfx("tap"); return draw(); }
+        if (t.id === pickA.id) return;
+        const a = pickA.v, b = t.v; let v = null, msg = "";
+        if (op === "+") v = a + b; else if (op === "×") v = a * b;
+        else if (op === "−") { v = a - b; if (v <= 0) msg = "Results must stay above zero."; }
+        else if (op === "÷") { if (a % b === 0) v = a / b; else msg = "Only whole-number division."; }
+        if (msg || v === null) { sfx("bad"); op = null; return draw(msg); }
+        history.push({ tiles: tiles.map(x => ({ ...x })), steps: [...steps] });
+        steps.push(`${a} ${op} ${b} = ${v}`);
+        tiles = tiles.filter(x => x.id !== pickA.id && x.id !== t.id); tiles.push({ id: nextId++, v });
+        pickA = null; op = null; sfx("drop");
+        if (v === round.target) { draw(); return lock(); }
+        draw();
+      };
+      const lock = () => {
+        if (busy) return; busy = true; clock.stop();
+        const off = Math.abs(best - round.target);
+        const share = shares[i]; const pts = off === 0 ? share : off <= 2 ? share * 0.65 : off <= 5 ? share * 0.4 : off <= 10 ? share * 0.2 : 0;
+        total += pts; sfx(off === 0 ? "combo" : pts ? "good" : "bad");
+        api.feedback(pts > 0, off === 0 ? `Bang on! +${Math.round(pts)}` : `${off} away · +${Math.round(pts)}`);
+        lines.push(`${off === 0 ? "✓" : off <= 5 ? "≈" : "✗"} Target ${round.target}: you reached ${best}${steps.length ? ` (${steps.join(", ")})` : ""}`);
+        api.later(() => { i++; playRound(); }, 1500);
+      };
+      draw();
+      clock = timer((p.seconds || 75) * 1000, { onTick: (l, t) => ticker(host)(l, t), onEnd: lock });
+    };
+    playRound();
+    return () => clock?.stop();
+  },
+
+  memory(host, p, api) {
+    let level = 0, total = 0, hits = 0, misses = 0, phase = "show", timeout = null; const lines = [];
+    api.answers = () => ["Memory Grid has no fixed answers — the pattern changes each level."];
+    const play = () => {
+      if (level >= p.levels.length) return api.finish(total, lines);
+      const { size, cells } = p.levels[level]; hits = 0; misses = 0; phase = "show";
+      const found = new Set();
+      host.innerHTML = `${hud([["Level", `${level + 1}/5`, "lvl"], ["Points", Math.round(total), "pts"], ["Tiles", cells.length, "n"]])}
+        <div class="memory"><p class="ask">Watch closely…</p><div class="mem-grid" style="--n:${size}">${Array.from({ length: size * size }, (_, k) => `<button type="button" data-c="${k}" class="${cells.includes(k) ? "lit" : ""}" aria-label="Tile ${k + 1}" disabled></button>`).join("")}</div></div>`;
+      sfx("tap");
+      timeout = api.later(() => {
+        phase = "play"; $(".ask", host).textContent = `Tap the ${cells.length} tiles`;
+        $$(".mem-grid button", host).forEach(b => { b.classList.remove("lit"); b.disabled = false; b.addEventListener("click", () => tap(+b.dataset.c, b)); });
+      }, 1200 + cells.length * 120);
+      const tap = (c, b) => {
+        if (phase !== "play" || found.has(c) || b.classList.contains("miss")) return;
+        if (cells.includes(c)) { found.add(c); hits++; b.classList.add("hit"); sfx("good"); }
+        else { misses++; b.classList.add("miss"); sfx("bad"); }
+        if (hits === cells.length || misses >= 2) {
+          phase = "done";
+          const pts = Math.max(0, 20 * hits / cells.length - 5 * misses); total += pts;
+          $$(".mem-grid button", host).forEach(x => { x.disabled = true; if (cells.includes(+x.dataset.c) && !found.has(+x.dataset.c)) x.classList.add("missed"); });
+          api.feedback(pts >= 15, hits === cells.length && !misses ? "Perfect! +20" : `+${Math.round(pts)}`);
+          lines.push(`Level ${level + 1}: ${hits}/${cells.length} tiles${misses ? `, ${misses} wrong` : ""}`);
+          timeout = api.later(() => { level++; play(); }, 1200);
+        }
+      };
+    };
+    play();
+    return () => clearTimeout(timeout);
+  },
+
+  cipher(host, p, api) {
+    const answer = p.answer.toUpperCase(); const locked = Array(6).fill(false), guess = Array(6).fill(""), dead = new Set();
+    let checks = 0, reveals = 0, done = false; const MAX = 5; const history = [];
+    api.answers = () => [answer];
+    const available = () => Math.max(10, 100 - checks * 15 - reveals * 10);
+    const draw = msg => {
+      host.innerHTML = `${hud([["Checks left", MAX - checks, "checks"], ["Points", available(), "pts"], ["Reveals", reveals, "rev"]])}
+        <div class="cipher"><span class="kind">${esc(p.category)}</span><h3 class="ask">${esc(p.clue)}</h3>
+        <div class="slots">${guess.map((g, k) => `<span class="slot ${locked[k] ? "locked" : ""} ${!locked[k] && k === guess.findIndex((x, j) => !x && !locked[j]) ? "cursor" : ""}">${esc(locked[k] ? answer[k] : g)}</span>`).join("")}</div>
+        ${history.length ? `<div class="cipher-history">${history.map(h => `<span>${h}</span>`).join("")}</div>` : ""}
+        <p class="hint-line" ${msg ? "" : "hidden"}>${esc(msg || "")}</p>
+        <div class="keyboard">${["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"].map((row, r) => `<div>${r === 2 ? `<button type="button" class="key wide" data-k="Enter">Check</button>` : ""}${[...row].map(c => `<button type="button" class="key ${dead.has(c) ? "dead" : ""} ${locked.some((l, k) => l && answer[k] === c) ? "live" : ""}" data-k="${c}" ${dead.has(c) ? "disabled" : ""}>${c}</button>`).join("")}${r === 2 ? `<button type="button" class="key wide" data-k="Backspace" aria-label="Delete">⌫</button>` : ""}</div>`).join("")}</div>
+        <div class="row center"><button class="btn" type="button" data-reveal ${locked.every(Boolean) ? "disabled" : ""}>Reveal a letter −10</button></div></div>`;
+      $$(".key", host).forEach(b => b.addEventListener("click", () => press(b.dataset.k)));
+      $("[data-reveal]", host).addEventListener("click", reveal);
+    };
+    const press = k => {
+      if (done) return;
+      if (k === "Enter") return check();
+      if (k === "Backspace") { for (let j = 5; j >= 0; j--) if (!locked[j] && guess[j]) { guess[j] = ""; break; } return draw(); }
+      if (/^[A-Z]$/.test(k) && !dead.has(k)) { const j = guess.findIndex((x, n) => !x && !locked[n]); if (j >= 0) { guess[j] = k; sfx("tap"); draw(); } }
+    };
+    const reveal = () => {
+      if (done) return; const j = locked.findIndex(l => !l); if (j < 0) return;
+      locked[j] = true; guess[j] = ""; reveals++; sfx("tap");
+      if (locked.every(Boolean)) return win(); draw();
+    };
+    const win = () => { done = true; draw(); sfx("combo"); api.feedback(true, `Cracked! +${available()}`); api.later(() => api.finish(available(), [`The word was ${answer}`, `${checks} check${checks === 1 ? "" : "s"}, ${reveals} reveal${reveals === 1 ? "" : "s"}`]), 1100); };
+    const check = () => {
+      if (guess.some((g, k) => !g && !locked[k])) return draw("Fill every open slot first.");
+      checks++; let row = "";
+      guess.forEach((g, k) => {
+        if (locked[k]) { row += "🟩"; return; }
+        if (g === answer[k]) { locked[k] = true; row += "🟩"; } else { if (!answer.includes(g)) dead.add(g); row += "⬛"; }
+      });
+      history.push(`${guess.map((g, k) => g || answer[k]).join("")} ${row}`);
+      for (let k = 0; k < 6; k++) if (!locked[k]) guess[k] = "";
+      if (locked.every(Boolean)) return win();
+      if (checks >= MAX) { done = true; draw(); sfx("bad"); api.feedback(false, `It was ${answer}`); api.later(() => api.finish(0, [`The word was ${answer}`]), 1400); return; }
+      sfx(row.includes("🟩") ? "good" : "bad"); draw();
+    };
+    api.onKey = e => { if (e.metaKey || e.ctrlKey) return; const k = e.key.length === 1 ? e.key.toUpperCase() : e.key; if (/^[A-Z]$/.test(k) || k === "Enter" || k === "Backspace") { e.preventDefault(); press(k); } };
+    draw();
+    return () => {};
+  },
+
+  anagram(host, p, api) {
+    let i = 0, total = 0, built = [], hintLen = 0, done = false; const lines = [];
+    api.answers = () => p.words.map(w => w.word);
+    let tiles = [];
+    const load = () => { const w = p.words[i]; tiles = w.letters.map((c, k) => ({ c, k, used: false })); built = []; hintLen = 0; };
+    const draw = () => {
+      const w = p.words[i];
+      host.innerHTML = `${hud([["Word", `${i + 1}/${p.words.length}`, "w"], ["Points", Math.round(total), "pts"], ["Letters", w.word.length, "len"]])}${CLOCK}
+        <div class="anagram"><div class="slots">${Array.from({ length: w.word.length }, (_, k) => `<button type="button" class="slot ${k < hintLen ? "locked" : ""}" data-s="${k}">${esc(built[k]?.c || "")}</button>`).join("")}</div>
+        <div class="letter-tiles">${tiles.map((t, k) => `<button type="button" class="tile" data-t="${k}" ${t.used ? "disabled" : ""}>${t.c}</button>`).join("")}</div>
+        <div class="row center"><button class="btn" type="button" data-shuffle>Shuffle</button><button class="btn" type="button" data-hint ${hintLen >= w.word.length - 1 ? "disabled" : ""}>Hint −5</button><button class="btn ghost" type="button" data-skip>Skip</button></div></div>`;
+      $$(".tile", host).forEach(b => b.addEventListener("click", () => add(+b.dataset.t)));
+      $$(".slot", host).forEach(b => b.addEventListener("click", () => removeAt(+b.dataset.s)));
+      $("[data-shuffle]", host).addEventListener("click", () => { tiles = shuffle(Math.random, tiles); built = built.map(b => tiles.find(t => t === b)); sfx("tap"); draw(); });
+      $("[data-hint]", host).addEventListener("click", hintMe);
+      $("[data-skip]", host).addEventListener("click", () => nextWord(false));
+      const tick = ticker(host); tick(clock?.left?.() ?? p.seconds * 1000, p.seconds * 1000);
+    };
+    const add = k => { const t = tiles[k]; const w = p.words[i]; if (done || t.used || built.length >= w.word.length) return; t.used = true; built.push(t); sfx("tap"); if (built.length === w.word.length) check(); else draw(); };
+    const removeAt = s => { if (done || s < hintLen || s >= built.length) return; built.slice(s).forEach(t => { t.used = false; }); built = built.slice(0, s); draw(); };
+    const hintMe = () => {
+      const w = p.words[i]; if (hintLen >= w.word.length - 1) return;
+      hintLen++; built.forEach(t => { t.used = false; }); built = [];
+      for (let k = 0; k < hintLen; k++) { const t = tiles.find(x => !x.used && x.c === w.word[k]); t.used = true; built.push(t); }
+      sfx("tap"); draw();
+    };
+    const check = () => {
+      const w = p.words[i];
+      if (built.map(t => t.c).join("") === w.word) {
+        const pts = Math.max(5, 100 / p.words.length - hintLen * 5); total += pts; sfx("good"); api.feedback(true, `+${Math.round(pts)}`);
+        lines.push(`✓ ${w.word}`); nextWord(true);
+      } else {
+        sfx("bad"); draw(); $(".slots", host).classList.add("shake");
+        api.later(() => { built.slice(hintLen).forEach(t => { t.used = false; }); built = built.slice(0, hintLen); draw(); }, 420);
+      }
+    };
+    const nextWord = good => {
+      if (!good) { lines.push(`✗ ${p.words[i].word}`); api.feedback(false, `It was ${p.words[i].word}`, false, 1500); }
+      i++; if (i >= p.words.length) return end(); load(); draw();
+    };
+    const end = () => { if (done) return; done = true; clock.stop(); for (let k = i; k < p.words.length; k++) lines.push(`✗ ${p.words[k].word}`); api.finish(total, lines); };
+    api.onKey = e => {
+      if (e.metaKey || e.ctrlKey) return;
+      if (e.key === "Backspace") { e.preventDefault(); if (built.length > hintLen) removeAt(built.length - 1); return; }
+      const c = e.key.toUpperCase(); if (!/^[A-Z]$/.test(c)) return;
+      const k = tiles.findIndex(t => !t.used && t.c === c); if (k >= 0) add(k);
+    };
+    const clock = timer(p.seconds * 1000, { onTick: (l, t) => { const bar = $(".clock i", host); if (bar) ticker(host)(l, t); }, onEnd: end });
+    load(); draw();
+    return () => clock.stop();
+  },
+
+  quiz(host, p, api) {
+    let i = 0, total = 0, clock = null, busy = false; const lines = [];
+    const per = 100 / p.rounds.length, LIMIT = 15000;
+    api.answers = () => p.rounds.map(x => `${x.prompt} ${x.sequence ? x.sequence.join(" ") : ""} → ${x.answer}`);
+    const draw = () => {
+      if (i >= p.rounds.length) return api.finish(total, lines);
+      const it = p.rounds[i]; busy = false;
+      host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
+        <div class="quiz"><h3 class="ask">${esc(it.prompt)}</h3>${it.sequence ? `<div class="sequence">${it.sequence.map(x => `<span class="${x === "?" ? "q" : ""}">${esc(x)}</span>`).join("")}</div>` : ""}
+        <div class="choices grid2">${it.choices.map((c, k) => `<button class="choice" type="button" data-c="${esc(c)}"><kbd>${k + 1}</kbd><span>${esc(c)}</span></button>`).join("")}</div><p class="explain" aria-live="polite"></p></div>`;
+      $$(".choice", host).forEach(b => b.addEventListener("click", () => choose(b.dataset.c, b)));
+      clock = timer(LIMIT, { onTick: ticker(host), onEnd: () => choose(null, null) });
+    };
+    const choose = (value, button) => {
+      if (busy) return; busy = true; clock.stop();
+      const it = p.rounds[i], good = value === it.answer, pts = good ? speedPoints(per, clock.elapsed(), LIMIT) : 0; total += pts;
+      $$(".choice", host).forEach(b => { b.disabled = true; if (b.dataset.c === it.answer) b.classList.add("good"); });
+      if (!good && button) button.classList.add("bad");
+      $(".explain", host).textContent = `${good ? "Yes!" : value === null ? "Time's up." : "Not quite."} ${it.explanation}`;
+      sfx(good ? "good" : "bad"); api.feedback(good, good ? `+${Math.round(pts)}` : "Nope"); setHud(host, "pts", Math.round(total));
+      lines.push(`${good ? "✓" : "✗"} ${it.answer} — ${it.explanation}`);
+      api.later(() => { i++; draw(); }, 1900);
+    };
+    api.onKey = e => { const n = Number(e.key); if (n >= 1 && n <= 4) { const b = $$(".choice", host)[n - 1]; if (b) choose(b.dataset.c, b); } };
+    draw();
+    return () => clock?.stop();
+  }
+};
+
+export const ALL_GAMES = GAMES;
+export const GAME = Object.fromEntries(GAMES.map(g => [g.id, g]));
+
+// The daily lineup: one game from each category, rotating so a category never
+// repeats the same game two days running, plus one random "double points" game.
+export function lineupFor(key, dayNum) {
+  const picks = CATEGORIES.map(cat => {
+    // Each category cycles through all its games in a shuffled order. When a new
+    // cycle would start with the game that ended the last one, its first two swap
+    // (every category has 3+ games, so a cycle's last game never moves).
+    const games = GAMES.filter(g => g.cat === cat.id), len = games.length;
+    const raw = cycle => shuffle(rng(`lineup|${cat.id}|${cycle}`), games);
+    const cycle = Math.floor(dayNum / len), order = raw(cycle);
+    if (order[0] === raw(cycle - 1)[len - 1]) [order[0], order[1]] = [order[1], order[0]];
+    return order[dayNum % len].id;
+  });
+  const r = rng(`order|${key}`);
+  const order = shuffle(r, picks);
+  return { games: order, star: pick(r, order) };
+}
+
+export function puzzleFor(gameId, seed) {
+  return GAME[gameId].build(rng(`${seed}|${gameId}|v2`));
+}

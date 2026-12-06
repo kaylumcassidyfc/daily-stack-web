@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Daily Stack — Privacy</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <style>
+    @font-face { font-family: "Fredoka"; src: url("fonts/fredoka.woff2") format("woff2"); font-weight: 300 700; }
+    @font-face { font-family: "Nunito"; src: url("fonts/nunito.woff2") format("woff2"); font-weight: 200 1000; }
+    :root { color-scheme: light dark; --bg: #fff4e6; --card: #fff; --text: #1b1530; --muted: #6a6180; --ink: #1b1530; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #130f24; --card: #1f1939; --text: #f6f1ff; --muted: #aaa1c8; --ink: #07050f; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 500 16px/1.65 "Nunito", system-ui, sans-serif; }
+    main { width: min(760px, calc(100% - 32px)); margin: 0 auto; padding: 40px 0 64px; }
+    article { padding: clamp(22px, 5vw, 40px); border: 2.5px solid var(--ink); border-radius: 22px; background: var(--card); box-shadow: 0 5px 0 var(--ink); }
+    h1, h2 { font-family: "Fredoka", system-ui, sans-serif; font-weight: 600; line-height: 1.1; }
+    h1 { margin: 0 0 6px; font-size: clamp(32px, 7vw, 44px); }
+    h2 { margin: 28px 0 6px; font-size: 21px; }
+    p, li { color: var(--muted); }
+    a { color: #ff5a36; font-weight: 800; }
+  </style>
+</head>
+<body>
+  <main>
+    <p><a href="./">← Back to Daily Stack</a></p>
+    <article>
+      <h1>Privacy</h1>
+      <p>Effective 6 December 2026. This covers the Daily Stack website and installed web app.</p>
+
+      <h2>What stays on your device</h2>
+      <p>You don't need an account. Your scores, streaks, settings, Unlimited bests and league tables are saved in your browser's local storage. Erase them any time from Settings → Start over, or by clearing this site's data in your browser.</p>
+
+      <h2>Leagues</h2>
+      <p>If you set a player name and join or start a league, your name, chosen animal and daily scores are written into the invite links you share. Anyone with one of those links can see them. If live leagues are switched on, the same details (plus a random player ID) are also stored on our league database so tables can update by themselves. We never ask for your email, real name or location.</p>
+
+      <h2>Pictures</h2>
+      <p>Some games load pictures from other sites: flags from flagcdn.com, landmark photos from Wikimedia Commons, album covers from Apple, film posters from TMDB and game covers from IGDB. Those sites receive the normal details any website sees when your browser asks for a file, such as your IP address and browser type.</p>
+
+      <h2>Advertising</h2>
+      <p>Daily Stack may show ads from Google AdSense. Where ads are switched on, Google and its partners may use cookies or similar technology to show and measure ads, and to personalise them where you allow it. In the EU, UK and Switzerland you'll be asked for your choice first. Learn more in <a href="https://policies.google.com/technologies/partner-sites">how Google uses information from sites that use its services</a>. We don't send your answers, scores or league details to advertisers.</p>
+
+      <h2>Sharing</h2>
+      <p>Nothing is posted for you. When you tap Share, your device's share menu or clipboard is used, and you choose where it goes.</p>
+
+      <h2>Children</h2>
+      <p>Daily Stack is a general-audience game and isn't aimed at children under 13.</p>
+
+      <h2>Contact</h2>
+      <p>Questions or requests: <a href="mailto:dailystackgame@gmail.com?subject=Daily%20Stack%20privacy">dailystackgame@gmail.com</a>.</p>
+    </article>
+  </main>
+</body>
+</html>
