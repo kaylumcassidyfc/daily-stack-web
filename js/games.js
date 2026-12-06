@@ -1,9 +1,10 @@
-// The game library: 30 games built on 11 engines. Each game's build() turns a
+// The game library: 34 games built on 15 engines. Each game's build() turns a
 // seeded random generator into one puzzle, so a date always gives the same
 // puzzle to every player while the next day is completely different.
 import { $, $$, esc, rng, int, pick, shuffle, sample, judge, suggestions, speedPoints, timer, sfx, clamp, dayNumber } from "./util.js";
 import * as D from "./data.js";
 import { POSTERS, ALBUMS, LANDMARKS, COVERS } from "./art.js";
+import { BORDERS, PLACES } from "./world.js";
 
 export const CATEGORIES = [
   { id: "world", name: "World", color: "#18c29c" },
@@ -96,6 +97,8 @@ const ratioBand = (lo, mid, hi) => (x, y, band) => {
   return true;
 };
 
+// New games join the daily stack from this date, so stacks already played stay the same.
+const NEW_GAMES_FROM = "2026-12-07";
 const GAMES = [
   // ---------------- World ----------------
   { id: "globe-duel", title: "Globe Duel", cat: "world", engine: "duel", tagline: "Bigger, busier or further north?",
@@ -157,6 +160,25 @@ const GAMES = [
       const country = COUNTRY_BY_NAME[spot.country];
       return { image: spot.image, answer: spot.country, aliases: aliasesFor(spot.country), hint: `${country?.continent || "Somewhere on Earth"} · ${spot.country.length} letters`,
         options: D.COUNTRIES.map(c => c.name), round: true, reveal: `${spot.name}, ${spot.country}`, credit: spot.credit };
+    } },
+
+  { id: "border-hop", title: "Border Hop", cat: "world", engine: "hop", since: NEW_GAMES_FROM, tagline: "Cross the map, one border at a time",
+    how: "Get from one country to another by naming neighbours. Each country must share a land border with the one before it. The fewer stops, the more points.",
+    build(r, deal) {
+      const starts = deal(D.COUNTRIES.filter(c => (BORDERS[c.iso] || []).length), 8);
+      for (const want of [4, 5, 3]) for (const s of starts) {
+        const dist = hopDistances(s.iso);
+        const ends = Object.keys(dist).filter(iso => dist[iso] === want).sort();
+        if (ends.length) return { from: s.iso, to: pick(r, ends), best: want - 1, seconds: 150 };
+      }
+      return { from: "PT", to: "PL", best: 3, seconds: 150 };
+    } },
+  { id: "pin-drop", title: "Pin Drop", cat: "world", engine: "pindrop", since: NEW_GAMES_FROM, tagline: "Find cities on a blank map",
+    how: "Five cities and a map with no names on it. Tap where each one is, then lock it in. Within 75 km scores full marks.",
+    build(r, deal) {
+      const level = k => PLACES.filter(x => x[4] === k);
+      const picks = [...deal(level(0), 2, { slot: "a" }), ...deal(level(1), 2, { slot: "b" }), ...deal(level(2), 1, { slot: "c" })];
+      return { seconds: 20, rounds: picks.map(([n, iso, lat, lon]) => ({ n, iso, lat, lon, country: COUNTRY_BY_ISO[iso]?.name || iso })) };
     } },
 
   // ---------------- Film ----------------
@@ -253,6 +275,21 @@ const GAMES = [
   { id: "clue-drop", title: "Clue Drop", cat: "words", engine: "clues", tagline: "Riddles with falling clues",
     how: "Four riddles. Each extra clue makes it easier — and cheaper.",
     build(r, deal) { return { title: "What am I?", ladder: true, rounds: deal(D.CLUE_DROPS, 4) }; } },
+  { id: "no-vowels", title: "No Vowels", cat: "words", engine: "vowels", since: NEW_GAMES_FROM, tagline: "Names with the vowels taken out",
+    how: "Six names with every vowel taken out and the gaps moved about, so THL NKNG is The Lion King. Type the full name: quicker answers score more.",
+    build(r, deal) {
+      const kinds = shuffle(r, VOWEL_SOURCES).slice(0, 6), used = new Set();
+      const rounds = kinds.map(src => {
+        // a film and a book can share a title, so skip anything already in today's six
+        const pool = vowelPool(src);
+        const answer = deal(pool, 3, { slot: src.kind, stride: 1 }).find(a => !used.has(plain(a).toLowerCase()));
+        used.add(plain(answer).toLowerCase());
+        // anything else in the list with the same consonants fits too (Platinum and Plutonium)
+        const key = consonants(answer), alt = pool.filter(t => t !== answer && consonants(t) === key);
+        return { kind: src.kind, answer, alt, text: vowelText(r, answer) };
+      });
+      return { rounds: rounds.sort((a, b) => a.text.length - b.text.length) };
+    } },
 
   // ---------------- Numbers ----------------
   { id: "target-stack", title: "Target Stack", cat: "numbers", engine: "target", tagline: "Hit the number",
@@ -318,6 +355,9 @@ const GAMES = [
   { id: "odd-orbit", title: "Odd Orbit", cat: "mind", engine: "quiz", tagline: "Spot the one that doesn't belong",
     how: "Four sets of four. Find the odd one out. Faster answers score more.",
     build(r, deal) { return { rounds: deal(D.ODD, 4).map(q => ({ ...q, choices: shuffle(r, q.choices) })) }; } },
+  { id: "grid-lock", title: "Grid Lock", cat: "mind", engine: "sudoku", since: NEW_GAMES_FROM, tagline: "A quick 6×6 number puzzle",
+    how: "Fill the grid so every row, column and 2×3 box holds 1 to 6 once each. Wrong numbers cost points; finishing inside two minutes scores best.",
+    build(r) { return { ...sudoku6(r, 12), seconds: 360 }; } },
 
   // ---------------- Knowledge ----------------
   { id: "timeline", title: "Timeline", cat: "knowledge", engine: "sort", tagline: "Put history in order",
@@ -368,6 +408,105 @@ const GAMES = [
     how: "Four characters from books. Facts appear one at a time — guess early for the most points.",
     build(r, deal) { return { title: "Who am I?", ladder: true, rounds: deal(D.CHARACTERS, 4), options: D.CHARACTERS.map(c => c.answer) }; } }
 ];
+
+// ---------- Border Hop and Pin Drop ----------
+const COUNTRY_BY_ISO = Object.fromEntries(D.COUNTRIES.map(c => [c.iso, c]));
+function hopDistances(from) {
+  const dist = { [from]: 0 }, queue = [from];
+  while (queue.length) { const a = queue.shift(); for (const b of BORDERS[a] || []) if (dist[b] === undefined) { dist[b] = dist[a] + 1; queue.push(b); } }
+  return dist;
+}
+function shortestRoute(from, to) {
+  const back = hopDistances(to), route = [from];
+  while (route.at(-1) !== to) {
+    const here = route.at(-1), next = (BORDERS[here] || []).filter(n => back[n] === back[here] - 1).sort()[0];
+    if (!next) break;
+    route.push(next);
+  }
+  return route;
+}
+// the world map is equirectangular, 1000 units across, from 84°N down
+const MAP_W = 1000, MAP_LAT0 = 84;
+const toXY = (lat, lon) => ({ x: (lon + 180) / 360 * MAP_W, y: (MAP_LAT0 - lat) / 360 * MAP_W });
+const toLatLon = (x, y) => ({ lon: x / MAP_W * 360 - 180, lat: MAP_LAT0 - y / MAP_W * 360 });
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = Math.PI / 180, dLat = (lat2 - lat1) * R, dLon = (lon2 - lon1) * R;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * R) * Math.cos(lat2 * R) * Math.sin(dLon / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+const frame = (lon0, lat0, lon1, lat1) => { const a = toXY(lat0, lon0), b = toXY(lat1, lon1); return [a.x, a.y, b.x - a.x, b.y - a.y].map(v => Math.round(v * 10) / 10); };
+// each round zooms to the continent of the named country, so phones can tap accurately
+const VIEWS = { Europe: frame(-26, 72, 46, 33), Africa: frame(-20, 38, 56, -36), Asia: frame(24, 56, 150, -12), "North America": frame(-170, 74, -50, 5),
+  "South America": frame(-86, 14, -32, -56), Oceania: frame(108, 2, 182, -49), World: [0, 0, 1000, 392] };
+const pinMark = (x, y, unit, cls) => `<g transform="translate(${x} ${y}) scale(${unit})" class="pin-mark ${cls}"><path d="M0 0C-5-9-15-15-15-27a15 15 0 1 1 30 0C15-15 5-9 0 0z"/><circle cy="-27" r="5.5"/></g>`;
+let worldCache = null;
+const worldMap = () => worldCache ||= fetch("data/world.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).catch(e => { worldCache = null; throw e; });
+
+// ---------- Grid Lock: 6×6 puzzles with exactly one solution ----------
+function countSolutions(start, limit) {
+  const g = start.slice();
+  const fits = (k, v) => {
+    const row = Math.floor(k / 6), col = k % 6, br = Math.floor(row / 2) * 2, bc = Math.floor(col / 3) * 3;
+    for (let i = 0; i < 6; i++) if (g[row * 6 + i] === v || g[i * 6 + col] === v) return false;
+    for (let i = br; i < br + 2; i++) for (let j = bc; j < bc + 3; j++) if (g[i * 6 + j] === v) return false;
+    return true;
+  };
+  let n = 0;
+  const solve = () => {
+    const k = g.indexOf(0);
+    if (k < 0) return ++n >= limit;
+    for (let v = 1; v <= 6; v++) if (fits(k, v)) { g[k] = v; if (solve()) return true; g[k] = 0; }
+    return false;
+  };
+  solve();
+  return n;
+}
+function sudoku6(r, clues = 12) {
+  // a valid grid from a pattern, shuffled by rows in bands, bands, columns in stacks, stacks and digits
+  const base = (row, col) => (3 * (row % 2) + Math.floor(row / 2) + col) % 6;
+  const rows = shuffle(r, [0, 1, 2]).flatMap(b => shuffle(r, [0, 1]).map(k => b * 2 + k));
+  const cols = shuffle(r, [0, 1]).flatMap(s => shuffle(r, [0, 1, 2]).map(k => s * 3 + k));
+  const digits = shuffle(r, [1, 2, 3, 4, 5, 6]);
+  const sol = [];
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) sol.push(digits[base(rows[i], cols[j])]);
+  const grid = sol.slice();
+  for (const k of shuffle(r, [...Array(36).keys()])) {
+    if (grid.filter(Boolean).length <= clues) break;
+    const keep = grid[k]; grid[k] = 0;
+    if (countSolutions(grid, 2) !== 1) grid[k] = keep;
+  }
+  return { grid: grid.join(""), solution: sol.join("") };
+}
+
+// ---------- No Vowels ----------
+const plain = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+const VOWEL_SOURCES = [
+  { kind: "Film", pool: () => D.FILMS.map(f => f.title) },
+  { kind: "Country", pool: () => D.COUNTRIES.map(c => c.name) },
+  { kind: "Capital city", pool: () => D.COUNTRIES.filter(c => c.capital && !c.name.includes(c.capital)).map(c => c.capital) },
+  { kind: "Book", pool: () => D.BOOKS.map(b => b.title) },
+  { kind: "Album", pool: () => ALBUMS.map(a => a.title) },
+  { kind: "Video game", pool: () => D.VIDEO_GAMES.map(g => g.title) },
+  { kind: "Song", pool: () => D.SONGS.map(s => s.answer) },
+  { kind: "Element", pool: () => D.ELEMENTS.map(e => e.name) }
+];
+const consonants = s => plain(s).toUpperCase().replace(/[^A-Z]/g, "").replace(/[AEIOU]/g, "");
+// Sequels are left out: with the vowels gone, "Frozen II" looks just like "Frozen".
+const vowelPool = src => [...new Set(src.pool().map(t => t.replace(/\s*\(.*\)\s*$/, "")))].filter(vowelReady);
+function vowelReady(t) {
+  if (!/^[A-Za-z '&:,.!?-]+$/.test(plain(t)) || /\b(II|III|IV|V|VI|VII|VIII)\b/.test(t)) return false;
+  const c = consonants(t).length, letters = plain(t).replace(/[^A-Za-z]/g, "").length;
+  return c >= 5 && c <= 15 && letters - c >= 2 && t.split(/\s+/).length <= 5;
+}
+function vowelText(r, answer) {
+  const letters = consonants(answer), out = [];
+  for (let k = 0; k < letters.length;) {
+    let n = 2 + Math.floor(r() * 3);
+    if (letters.length - k - n === 1) n++;
+    out.push(letters.slice(k, k + n)); k += n;
+  }
+  return out.join(" ");
+}
 
 const INK = { Red: "#e8384f", Blue: "#2f6bff", Green: "#14a05a", Yellow: "#f2c200", Purple: "#8b5cf6", Orange: "#ff7a00" };
 
@@ -918,10 +1057,251 @@ export const ENGINES = {
     api.onKey = e => { const n = Number(e.key); if (n >= 1 && n <= 4) { const b = $$(".choice", host)[n - 1]; if (b) choose(b.dataset.c, b); } };
     draw();
     return () => clock?.stop();
+  },
+
+  // Border Hop: a chain of neighbouring countries from one country to another.
+  hop(host, p, api) {
+    const name = iso => COUNTRY_BY_ISO[iso]?.name || iso;
+    const toGoal = hopDistances(p.to);
+    const chain = [p.from];
+    let wrong = 0, hints = 0, done = false, clock = null;
+    const best = shortestRoute(p.from, p.to);
+    api.answers = () => [`Shortest route: ${best.map(name).join(" → ")}`];
+    const last = () => chain.at(-1);
+    const chip = (iso, cls = "") => `<li class="hop-stop ${cls}"><img src="${flag(iso, 80)}" alt=""><span>${esc(name(iso))}</span></li>`;
+    host.innerHTML = `${hud([["In between", 0, "hops"], ["Fewest", p.best, "best"], ["Wrong", 0, "wrong"]])}${CLOCK}
+      <div class="hop"><h3 class="ask">Get from <b>${esc(name(p.from))}</b> to <b>${esc(name(p.to))}</b></h3>
+      <ol class="hop-chain" aria-live="polite"></ol>
+      ${answerBox("Name a country next door")}
+      <div class="row"><button class="btn" type="button" data-undo>Undo</button><button class="btn" type="button" data-hint>Hint −15</button></div>
+      <p class="note">Each country must share a land border with the one before it. The shortest route has ${p.best} countr${p.best === 1 ? "y" : "ies"} in between.</p></div>`;
+    const list = $(".hop-chain", host);
+    const paint = () => {
+      list.innerHTML = chain.map((iso, k) => chip(iso, k === 0 ? "start" : "")).join("") + (done ? "" : `<li class="hop-gap" aria-hidden="true">?</li>`) + chip(p.to, done ? "goal reached" : "goal");
+      setHud(host, "hops", chain.length - 1); setHud(host, "wrong", wrong);
+      $("[data-undo]", host).disabled = done || chain.length < 2;
+    };
+    const resolve = text => {
+      let close = null;
+      for (const c of D.COUNTRIES) {
+        const v = judge(text, [c.name, ...aliasesFor(c.name)]);
+        if (v === "exact") return c.iso;
+        if (v === "close" && !close) close = c.iso;
+      }
+      return close;
+    };
+    const end = (score, reached) => {
+      if (done) return; done = true; clock?.stop(); paint();
+      const mine = [...chain, ...(reached ? [p.to] : [])];
+      const lines = [`Your route: ${mine.map(name).join(" → ")}`, `Shortest: ${best.map(name).join(" → ")}`];
+      if (wrong) lines.push(`${wrong} wrong turn${wrong === 1 ? "" : "s"}`);
+      api.later(() => api.finish(score, lines), 1300);
+    };
+    const arrive = () => {
+      const extra = chain.length - 1 - p.best;
+      const score = Math.max(15, 100 - extra * 12 - wrong * 6 - hints * 15);
+      sfx("win"); api.feedback(true, extra ? `Made it! +${score}` : `Shortest route! +${score}`, true, 1400);
+      end(score, true);
+    };
+    const step = iso => {
+      chain.push(iso); sfx("drop");
+      if ((BORDERS[iso] || []).includes(p.to)) { paint(); return arrive(); }
+      paint();
+    };
+    const field = wireAnswer(host, { pool: D.COUNTRIES.map(c => c.name), accept: () => "none", onGuess: v => {
+      if (done) return;
+      const iso = resolve(v); field.clear();
+      if (!iso) { sfx("bad"); return api.feedback(false, `“${v}” isn't a country we know`); }
+      if (iso === p.to) { sfx("bad"); return api.feedback(false, `${name(iso)} doesn't border ${name(last())}`); }
+      if (chain.includes(iso)) { sfx("bad"); return api.feedback(false, `${name(iso)} is already on your route`); }
+      if (!(BORDERS[last()] || []).includes(iso)) {
+        wrong++; sfx("bad"); paint();
+        $(".answer", host).classList.add("shake"); api.later(() => $(".answer", host)?.classList.remove("shake"), 400);
+        return api.feedback(false, `${name(iso)} doesn't border ${name(last())}`, false, 1400);
+      }
+      step(iso);
+    } });
+    $("[data-undo]", host).addEventListener("click", () => { if (!done && chain.length > 1) { chain.pop(); sfx("tap"); paint(); field.focus(); } });
+    $("[data-hint]", host).addEventListener("click", () => {
+      if (done) return;
+      const options = (BORDERS[last()] || []).filter(n => !chain.includes(n) && toGoal[n] === toGoal[last()] - 1);
+      if (!options.length) return api.feedback(false, "Undo a step: there's no way on from here");
+      hints++; api.feedback(true, `Try ${name(options[0])}`); step(options[0]);
+    });
+    clock = timer((p.seconds || 150) * 1000, { onTick: ticker(host), onEnd: () => {
+      // out of time: a little credit for getting closer
+      const start = toGoal[p.from], now = toGoal[last()] ?? start;
+      const score = Math.max(0, Math.round(30 * (start - now) / start) - wrong * 3);
+      api.feedback(false, "Time's up!", true, 1400); end(score, false);
+    } });
+    paint(); field.focus();
+    return () => clock?.stop();
+  },
+
+  // Pin Drop: tap a blank world map where each city is.
+  pindrop(host, p, api) {
+    let i = 0, total = 0, clock = null, busy = false, alive = true, map = null; const lines = [];
+    api.answers = () => p.rounds.map(x => `${x.n}, ${x.country}`);
+    const play = () => {
+      if (i >= p.rounds.length) return api.finish(total, lines);
+      const it = p.rounds[i], spot = toXY(it.lat, it.lon);
+      let view = VIEWS[COUNTRY_BY_ISO[it.iso]?.continent] || VIEWS.World;
+      if (!(spot.x > view[0] + view[2] * 0.04 && spot.x < view[0] + view[2] * 0.96 && spot.y > view[1] + view[3] * 0.04 && spot.y < view[1] + view[3] * 0.96)) view = VIEWS.World;
+      let pin = null; busy = false;
+      host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
+        <div class="pin-card"><h3 class="ask">Where is <b>${esc(it.n)}</b>, ${esc(it.country)}?</h3>
+        <div class="pin-map"><svg viewBox="${view.join(" ")}" role="img" aria-label="Blank map: tap where ${esc(it.n)} is"><rect class="pin-sea" x="-20" y="-20" width="1040" height="440"/><path class="pin-land" d="${map.d}"/><g class="pin-marks"></g></svg></div>
+        <button class="btn primary wide" type="button" data-lock disabled>Tap the map to drop your pin</button><p class="pin-result" aria-live="polite"></p></div>`;
+      const svg = $("svg", host), marks = $(".pin-marks", host), lockBtn = $("[data-lock]", host);
+      const unit = view[2] / 1000; // marks keep the same size at every zoom
+      svg.addEventListener("click", e => {
+        if (busy) return;
+        const ctm = svg.getScreenCTM(); if (!ctm) return;
+        const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+        pin = { x: pt.x, y: pt.y };
+        marks.innerHTML = pinMark(pin.x, pin.y, unit, "mine");
+        lockBtn.disabled = false; lockBtn.textContent = "Lock in my pin"; sfx("tap");
+      });
+      const lock = () => {
+        if (busy) return; busy = true; clock.stop();
+        const real = toXY(it.lat, it.lon);
+        let km = null, pts = 0;
+        if (pin) {
+          const g = toLatLon(pin.x, pin.y);
+          km = Math.round(haversine(g.lat, g.lon, it.lat, it.lon));
+          pts = km <= 75 ? 20 : 20 * Math.exp(-(km - 75) / 700); // about 10 points at 560 km, 5 at 1,050 km
+        }
+        total += pts;
+        marks.innerHTML = `${pin ? `<line x1="${pin.x}" y1="${pin.y}" x2="${real.x}" y2="${real.y}" class="pin-line" stroke-width="${2.2 * unit}" stroke-dasharray="${6 * unit} ${5 * unit}"/>${pinMark(pin.x, pin.y, unit, "mine")}` : ""}
+          <g transform="translate(${real.x} ${real.y}) scale(${unit})" class="pin-real"><circle r="7"/><text y="-13" text-anchor="middle">${esc(it.n)}</text></g>`;
+        $$("button", host).forEach(b => { b.disabled = true; });
+        lockBtn.textContent = i + 1 < p.rounds.length ? "Next city coming up…" : "That's all five";
+        $(".pin-result", host).innerHTML = km === null ? `No pin dropped. ${esc(it.n)} is marked.` : `<b>${km.toLocaleString("en-IE")} km</b> away${km <= 75 ? " — spot on!" : ""}`;
+        sfx(pts >= 12 ? "good" : "bad"); api.feedback(pts >= 12, km === null ? "No pin" : `+${Math.round(pts)}`);
+        lines.push(`${pts >= 14 ? "✓" : pts >= 6 ? "≈" : "✗"} ${it.n}, ${it.country}: ${km === null ? "no pin" : `${km.toLocaleString("en-IE")} km off`}`);
+        api.later(() => { i++; play(); }, 2000);
+      };
+      lockBtn.addEventListener("click", () => pin && lock());
+      api.onKey = e => { if (e.key === "Enter" && pin) lock(); };
+      clock = timer((p.seconds || 20) * 1000, { onTick: ticker(host), onEnd: lock });
+    };
+    host.innerHTML = `<p class="loading-line">Unrolling the map…</p>`;
+    worldMap().then(m => { if (!alive) return; map = m; play(); })
+      .catch(() => { if (alive) host.innerHTML = `<p class="loading-line">The map didn't load. Check your connection, then close and reopen the game.</p>`; });
+    return () => { alive = false; clock?.stop(); };
+  },
+
+  // Grid Lock: a 6×6 number puzzle.
+  sudoku(host, p, api) {
+    const given = [...p.grid].map(Number), sol = [...p.solution].map(Number);
+    const cells = given.slice(), blanks = given.filter(v => !v).length;
+    let sel = given.findIndex(v => !v), mistakes = 0, done = false, clock = null;
+    const LIMIT = (p.seconds || 360) * 1000, started = performance.now();
+    api.answers = () => [`Solution: ${[0, 1, 2, 3, 4, 5].map(r => sol.slice(r * 6, r * 6 + 6).join("")).join(" / ")}`];
+    host.innerHTML = `${hud([["Mistakes", "0/5", "miss"], ["Left", blanks, "left"], ["Time", "0:00", "time"]])}
+      <div class="grid6-wrap"><div class="grid6" role="grid" aria-label="Number grid">${cells.map((v, k) => `<button type="button" class="g6 ${given[k] ? "given" : ""} c${k % 6} r${Math.floor(k / 6)}" data-k="${k}" aria-label="Row ${Math.floor(k / 6) + 1}, column ${k % 6 + 1}">${v || ""}</button>`).join("")}</div>
+      <div class="pad6">${[1, 2, 3, 4, 5, 6].map(n => `<button type="button" class="btn" data-n="${n}">${n}</button>`).join("")}</div>
+      <p class="note">Fill the grid so every row, column and 2×3 box has 1 to 6 once each. Wrong numbers cost points.</p></div>`;
+    const btns = $$(".g6", host);
+    const box = k => Math.floor(Math.floor(k / 6) / 2) * 2 + Math.floor((k % 6) / 3);
+    const paint = () => {
+      const sv = cells[sel];
+      btns.forEach((b, k) => {
+        b.textContent = cells[k] || "";
+        b.classList.toggle("sel", k === sel);
+        b.classList.toggle("peer", k !== sel && (Math.floor(k / 6) === Math.floor(sel / 6) || k % 6 === sel % 6 || box(k) === box(sel)));
+        b.classList.toggle("same", Boolean(sv) && cells[k] === sv && k !== sel);
+      });
+      setHud(host, "left", cells.filter(v => !v).length); setHud(host, "miss", `${mistakes}/5`);
+    };
+    const end = (score, solved) => {
+      if (done) return; done = true; clearInterval(clock);
+      const secs = Math.round((performance.now() - started) / 1000);
+      api.feedback(solved, solved ? `Solved! +${score}` : "Out of time", true, 1400);
+      api.later(() => api.finish(score, [`${solved ? "Solved" : "Unsolved"} in ${Math.floor(secs / 60)}m ${String(secs % 60).padStart(2, "0")}s with ${mistakes} mistake${mistakes === 1 ? "" : "s"}`]), 1200);
+    };
+    const enter = n => {
+      if (done || sel < 0 || given[sel] || cells[sel]) return;
+      if (n === sol[sel]) {
+        cells[sel] = n; sfx("drop"); btns[sel].classList.add("placed"); paint();
+        if (cells.every(Boolean)) {
+          sfx("win");
+          const secs = (performance.now() - started) / 1000;
+          end(Math.max(20, Math.round(100 - mistakes * 8 - Math.max(0, secs - 120) / 4)), true);
+        }
+      } else {
+        mistakes++; sfx("bad"); const b = btns[sel];
+        b.textContent = n; b.classList.add("wrong"); api.later(() => { b.classList.remove("wrong"); paint(); }, 600);
+        api.feedback(false, `${n} doesn't go there`); setHud(host, "miss", `${mistakes}/5`);
+        if (mistakes >= 5) {
+          const filled = cells.filter((v, k) => v && !given[k]).length;
+          end(Math.round(40 * filled / blanks), false);
+        }
+      }
+    };
+    btns.forEach(b => b.addEventListener("click", () => { sel = +b.dataset.k; sfx("tap"); paint(); }));
+    $$("[data-n]", host).forEach(b => b.addEventListener("click", () => enter(+b.dataset.n)));
+    api.onKey = e => {
+      const n = Number(e.key);
+      if (n >= 1 && n <= 6) return enter(n);
+      const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -6, ArrowDown: 6 }[e.key];
+      if (move) { e.preventDefault(); sel = (sel + move + 36) % 36; paint(); }
+    };
+    clock = setInterval(() => {
+      const ms = performance.now() - started, s = Math.floor(ms / 1000);
+      setHud(host, "time", `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
+      if (ms >= LIMIT) { const filled = cells.filter((v, k) => v && !given[k]).length; end(Math.round(40 * filled / blanks) , false); }
+    }, 250);
+    paint();
+    return () => clearInterval(clock);
+  },
+
+  // No Vowels: names with the vowels taken out and the gaps moved.
+  vowels(host, p, api) {
+    let i = 0, total = 0, clock = null, hint = false, busy = false; const lines = [];
+    const per = 100 / p.rounds.length, LIMIT = 25000;
+    api.answers = () => p.rounds.map(x => `${x.kind}: ${x.answer}`);
+    const play = () => {
+      clock?.stop();
+      if (i >= p.rounds.length) return api.finish(total, lines);
+      const it = p.rounds[i]; hint = false; busy = false;
+      host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
+        <div class="vowel-card"><span class="kind">${esc(it.kind)}</span><p class="vowel-text" aria-label="Letters: ${esc(it.text)}">${it.text.split(" ").map(w => `<span>${esc(w)}</span>`).join(" ")}</p>
+        <p class="hint-line" hidden></p></div>
+        ${answerBox("Type the full name", false)}
+        <div class="row"><button class="btn" type="button" data-hint>Word lengths −4</button><button class="btn ghost" type="button" data-skip>Skip</button></div>`;
+      const field = wireAnswer(host, { pool: [], accept: v => judge(v, [it.answer, ...it.alt]), onGuess: v => {
+        if (busy) return;
+        if (judge(v, [it.answer, ...it.alt]) !== "none") {
+          const pts = Math.max(4, speedPoints(per, clock.elapsed(), LIMIT) - (hint ? 4 : 0)); total += pts;
+          sfx("good"); api.feedback(true, `+${Math.round(pts)}`); lines.push(`✓ ${it.answer} (${it.kind})`); i++; play();
+        } else {
+          sfx("bad"); api.feedback(false, `Not “${v}”`); field.clear();
+          $(".answer", host).classList.add("shake"); api.later(() => $(".answer", host)?.classList.remove("shake"), 400);
+        }
+      } });
+      $("[data-hint]", host).addEventListener("click", e => {
+        hint = true; e.currentTarget.disabled = true; sfx("tap");
+        const h = $(".hint-line", host); h.hidden = false; h.textContent = `Word lengths: ${it.answer.split(/\s+/).map(w => w.replace(/[^A-Za-z0-9]/g, "").length).filter(Boolean).join(", ")}`;
+        field.focus();
+      });
+      $("[data-skip]", host).addEventListener("click", () => !busy && miss(false));
+      clock = timer(LIMIT, { onTick: ticker(host), onEnd: () => miss(true) });
+      field.focus();
+    };
+    const miss = timedOut => {
+      if (busy) return; busy = true;
+      const it = p.rounds[i]; clock?.stop(); lines.push(`✗ ${it.answer} (${it.kind})`);
+      sfx("bad"); api.feedback(false, `${timedOut ? "Time! " : ""}It was ${it.answer}`, false, 1700);
+      i++; api.later(play, 1100);
+    };
+    play();
+    return () => clock?.stop();
   }
 };
 
 export const ALL_GAMES = GAMES;
+const inPlay = (g, dayNum) => !g.since || dayNum >= dayNumber(g.since);
 export const GAME = Object.fromEntries(GAMES.map(g => [g.id, g]));
 
 // The daily lineup: one game from each category, rotating so a category never
@@ -931,7 +1311,7 @@ export function lineupFor(key, dayNum) {
     // Each category cycles through all its games in a shuffled order. When a new
     // cycle would start with the game that ended the last one, its first two swap
     // (every category has 3+ games, so a cycle's last game never moves).
-    const games = GAMES.filter(g => g.cat === cat.id), len = games.length;
+    const games = GAMES.filter(g => g.cat === cat.id && inPlay(g, dayNum)), len = games.length;
     const raw = cycle => shuffle(rng(`lineup|${cat.id}|${cycle}`), games);
     const cycle = Math.floor(dayNum / len), order = raw(cycle);
     if (order[0] === raw(cycle - 1)[len - 1]) [order[0], order[1]] = [order[1], order[0]];
@@ -947,7 +1327,7 @@ export function lineupFor(key, dayNum) {
 export function puzzleFor(gameId, seed) {
   const g = GAME[gameId], r = rng(`${seed}|${gameId}|v3`);
   const daily = /^\d{4}-\d{2}-\d{2}$/.test(seed);
-  const len = GAMES.filter(x => x.cat === g.cat).length;
+  const len = GAMES.filter(x => x.cat === g.cat && (!daily || inPlay(x, dayNumber(seed)))).length;
   const n = daily ? Math.floor(dayNumber(seed) / len) : Math.floor(rng(`deal|${seed}`)() * 1e6);
   return g.build(r, dealer(gameId, n));
 }

@@ -9,17 +9,21 @@ Play: https://kaylumcassidyfc.github.io/daily-stack-web/
 
 ## What's in it
 
-- **30 games, 8 a day.** Each category has 3 to 6 games and the lineup rotates, so
+- **34 games, 8 a day.** Each category has 3 to 6 games and the lineup rotates, so
   the same game never shows up two days running. One game a day is worth double.
+  The newest four (Border Hop, Pin Drop, Grid Lock and No Vowels) join the daily
+  lineup from 7 December 2026 and are in Unlimited straight away.
 - **Fresh puzzles every day.** Puzzles are generated from the date, so everyone
   gets the same stack on the same day without a server. A new stack starts at
   local midnight.
-- **Daily Journey.** One country a day, five questions about it (its capital,
-  flag, neighbours, money, language, people, size, cities, landmarks, and finding
-  a town on the map). Each right answer drives you along a route through its
-  real cities; quicker answers go further. 161 countries, dealt like a deck, so
-  each comes round about twice a year. Random trips in Unlimited. It sits
-  beside the stack and doesn't change the 900-point total or leagues.
+- **Daily Journey.** One country a day and five open questions about it, like
+  "Name a river in France" or "Name a famous person born in Brazil", plus one
+  "drop a pin on the map". There are no multiple-choice answers: type anything
+  that fits, and the rarer your answer, the further you drive (Common 8%,
+  Uncommon 12%, Rare 15%, Epic 18%, Legendary 20% of the route). Typos and
+  surnames are accepted. 161 countries, dealt like a deck, so each comes round
+  about twice a year. Random trips in Unlimited. It sits beside the stack and
+  doesn't change the 900-point total or leagues.
 - **Share to WhatsApp.** Every share shows the message first, then WhatsApp,
   Copy or the phone's share menu: for the day, each game, the Journey and
   league invites.
@@ -48,11 +52,12 @@ won't work, because browsers block the scripts from a file.
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and all styling |
 | `js/app.js` | Screens, saving, leagues UI, sharing |
-| `js/games.js` | The 30 games, the daily lineup, scoring |
+| `js/games.js` | The 34 games, the daily lineup, scoring |
 | `js/data.js` | Quiz content: films, games, countries, words and so on |
 | `js/art.js` | Picture links for poster, cover, album and landmark games |
 | `js/journey.js` | The Daily Journey: questions, the map, the drive |
-| `js/journey-index.js`, `data/journey/` | Journey countries and one small map file per country |
+| `js/journey-index.js`, `data/journey/` | Journey countries and one small map file per country, with its answer lists |
+| `js/world.js`, `data/world.json` | Land borders and 500 cities for Border Hop and Pin Drop; the blank world map |
 | `js/leagues.js` | League tables, invite links, optional live sync |
 | `js/ads.js` | Ad slots, sponsor cards |
 | `js/config.js` | **Your settings**: ads, sponsors, tip link, live leagues |
@@ -136,9 +141,11 @@ anything:
 
 ## Map credits
 
-Daily Journey maps use [Natural Earth](https://www.naturalearthdata.com/)
-outlines (public domain) and town data from [GeoNames](https://www.geonames.org/)
-(CC BY 4.0). The credit line under each map must stay.
+Daily Journey and Pin Drop maps use [Natural Earth](https://www.naturalearthdata.com/)
+outlines (public domain). Towns, cities and land borders come from
+[GeoNames](https://www.geonames.org/) (CC BY 4.0). Journey answer lists and how
+well known each city is come from [Wikidata](https://www.wikidata.org/) (CC0).
+The credit line under each Journey map must stay.
 
 ## Adding content
 

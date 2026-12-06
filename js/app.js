@@ -144,7 +144,7 @@ function renderDay(day, archive) {
       ${leagues.length ? leagueTeaser(leagues[0]) : `<h2>Play with friends</h2><p>Start a league, send the link to your group chat, and see who builds the tallest stack each day.</p><a class="btn primary" href="#leagues">Start a league</a>`}
     </article>
     <article class="card">
-      <h2>Can't wait for tomorrow?</h2><p>Unlimited mode has all 30 games with a brand-new puzzle every go. Practice scores never touch your daily total.</p><a class="btn" href="#unlimited">Play Unlimited</a>
+      <h2>Can't wait for tomorrow?</h2><p>Unlimited mode has all ${ALL_GAMES.length} games with a brand-new puzzle every go. Practice scores never touch your daily total.</p><a class="btn" href="#unlimited">Play Unlimited</a>
     </article>
     <article class="card">
       <h2>${archive ? "Back to today" : "Missed a day?"}</h2><p>${archive ? "Today's stack is waiting." : "Every stack from the last 30 days is in the archive."}</p><a class="btn" href="#${archive ? "today" : "archive"}">${archive ? "Today's stack" : "Open the archive"}</a>
