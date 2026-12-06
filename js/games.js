@@ -436,8 +436,9 @@ function haversine(lat1, lon1, lat2, lon2) {
 }
 const frame = (lon0, lat0, lon1, lat1) => { const a = toXY(lat0, lon0), b = toXY(lat1, lon1); return [a.x, a.y, b.x - a.x, b.y - a.y].map(v => Math.round(v * 10) / 10); };
 // each round zooms to the continent of the named country, so phones can tap accurately
-const VIEWS = { Europe: frame(-26, 72, 46, 33), Africa: frame(-20, 38, 56, -36), Asia: frame(24, 56, 150, -12), "North America": frame(-170, 74, -50, 5),
-  "South America": frame(-86, 14, -32, -56), Oceania: frame(108, 2, 182, -49), World: [0, 0, 1000, 392] };
+// (Oceania runs past 180° so Samoa and Tonga sit beside Fiji; the map is drawn twice there)
+const VIEWS = { Europe: frame(-32, 73, 62, 30), Africa: frame(-30, 38, 64, -40), Asia: frame(24, 64, 150, -12), "North America": frame(-170, 74, -50, 5),
+  "South America": frame(-86, 14, -28, -56), Oceania: frame(108, 20, 200, -49), World: [0, 0, 1000, 392] };
 const pinMark = (x, y, unit, cls) => `<g transform="translate(${x} ${y}) scale(${unit})" class="pin-mark ${cls}"><path d="M0 0C-5-9-15-15-15-27a15 15 0 1 1 30 0C15-15 5-9 0 0z"/><circle cy="-27" r="5.5"/></g>`;
 let worldCache = null;
 const worldMap = () => worldCache ||= fetch("data/world.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).catch(e => { worldCache = null; throw e; });
@@ -1144,13 +1145,18 @@ export const ENGINES = {
     api.answers = () => p.rounds.map(x => `${x.n}, ${x.country}`);
     const play = () => {
       if (i >= p.rounds.length) return api.finish(total, lines);
-      const it = p.rounds[i], spot = toXY(it.lat, it.lon);
-      let view = VIEWS[COUNTRY_BY_ISO[it.iso]?.continent] || VIEWS.World;
-      if (!(spot.x > view[0] + view[2] * 0.04 && spot.x < view[0] + view[2] * 0.96 && spot.y > view[1] + view[3] * 0.04 && spot.y < view[1] + view[3] * 0.96)) view = VIEWS.World;
+      const it = p.rounds[i], base = toXY(it.lat, it.lon);
+      // zoom to the country's continent; if the city sits near its edge (Edirne, Vladivostok), use any
+      // continent frame that holds it comfortably, and only then the whole world
+      const at = v => ({ x: base.x < v[0] ? base.x + MAP_W : base.x, y: base.y });
+      const holds = v => { const q = at(v); return q.x > v[0] + v[2] * 0.06 && q.x < v[0] + v[2] * 0.94 && q.y > v[1] + v[3] * 0.06 && q.y < v[1] + v[3] * 0.94; };
+      const home = VIEWS[COUNTRY_BY_ISO[it.iso]?.continent];
+      const view = home && holds(home) ? home : Object.values(VIEWS).filter(holds).sort((a, b) => a[2] - b[2])[0] || VIEWS.World;
+      const spot = at(view), wraps = view[0] + view[2] > MAP_W;
       let pin = null; busy = false;
       host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
         <div class="pin-card"><h3 class="ask">Where is <b>${esc(it.n)}</b>, ${esc(it.country)}?</h3>
-        <div class="pin-map"><svg viewBox="${view.join(" ")}" role="img" aria-label="Blank map: tap where ${esc(it.n)} is"><rect class="pin-sea" x="-20" y="-20" width="1040" height="440"/><path class="pin-land" d="${map.d}"/><g class="pin-marks"></g></svg></div>
+        <div class="pin-map"><svg viewBox="${view.join(" ")}" role="img" aria-label="Blank map: tap where ${esc(it.n)} is"><rect class="pin-sea" x="-20" y="-20" width="2040" height="440"/><path class="pin-land" id="pin-land" d="${map.d}"/>${wraps ? `<use href="#pin-land" x="${MAP_W}"/>` : ""}<g class="pin-marks"></g></svg></div>
         <button class="btn primary wide" type="button" data-lock disabled>Tap the map to drop your pin</button><p class="pin-result" aria-live="polite"></p></div>`;
       const svg = $("svg", host), marks = $(".pin-marks", host), lockBtn = $("[data-lock]", host);
       const unit = view[2] / 1000; // marks keep the same size at every zoom
@@ -1164,7 +1170,7 @@ export const ENGINES = {
       });
       const lock = () => {
         if (busy) return; busy = true; clock.stop();
-        const real = toXY(it.lat, it.lon);
+        const real = spot;
         let km = null, pts = 0;
         if (pin) {
           const g = toLatLon(pin.x, pin.y);
