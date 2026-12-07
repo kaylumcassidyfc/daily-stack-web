@@ -1,18 +1,21 @@
 # Daily Stack (web)
 
 Eight quick games every day, one from each category: World, Film, Games, Music,
-Words, Numbers, Mind and Knowledge. Plus the Daily Journey: a road trip across a
-different country every day. It runs in any browser on a phone, tablet or
+Words, Numbers, Mind and Knowledge. Plus the Daily Journey, a road trip across a
+different country every day, and the Footy Grid, a new 3×3 football grid every
+day. It runs in any browser on a phone, tablet or
 computer, and people can add it to their home screen like an app.
 
 Play: https://kaylumcassidyfc.github.io/daily-stack-web/
 
 ## What's in it
 
-- **34 games, 8 a day.** Each category has 3 to 6 games and the lineup rotates, so
+- **36 games, 8 a day.** Each category has 3 to 6 games and the lineup rotates, so
   the same game never shows up two days running. One game a day is worth double.
-  The newest four (Border Hop, Pin Drop, Grid Lock and No Vowels) join the daily
-  lineup from 7 December 2026 and are in Unlimited straight away.
+  Border Hop, Pin Drop, Grid Lock and No Vowels joined the daily lineup on
+  7 December 2026; Crowns (one crown per row, column and colour patch) and
+  Number Trail (one line through every square, numbers in order) join on
+  8 December. New games are in Unlimited straight away.
 - **Fresh puzzles every day.** Puzzles are generated from the date, so everyone
   gets the same stack on the same day without a server. A new stack starts at
   local midnight.
@@ -24,9 +27,17 @@ Play: https://kaylumcassidyfc.github.io/daily-stack-web/
   surnames are accepted. 161 countries, dealt like a deck, so each comes round
   about twice a year. Random trips in Unlimited. It sits beside the stack and
   doesn't change the 900-point total or leagues.
+- **Footy Grid.** Three clubs down the side, three clubs, countries or
+  "Goalkeeper" across the top. Name a player who fits each square: any
+  first-team spell counts, loans included. 12 guesses for 9 squares, each player
+  once, and rarer players score more (the same Common to Legendary tiers as the
+  Journey). About 14,000 players from Wikidata, and 3,000 checked grids dealt
+  like a deck: every square has several real answers, at least two of them well
+  known. Ireland and the League of Ireland clubs come up often. Random grids in
+  Unlimited. Like the Journey, it sits beside the stack.
 - **Share to WhatsApp.** Every share shows the message first, then WhatsApp,
-  Copy or the phone's share menu: for the day, each game, the Journey and
-  league invites.
+  Copy or the phone's share menu: for the day, each game, the Journey, the
+  Footy Grid and league invites.
 - **Leagues by link.** Start a league, send the link to a group chat, and the
   table updates whenever someone opens a newer link. Optional live tables are
   described below.
@@ -52,12 +63,14 @@ won't work, because browsers block the scripts from a file.
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and all styling |
 | `js/app.js` | Screens, saving, leagues UI, sharing |
-| `js/games.js` | The 34 games, the daily lineup, scoring |
+| `js/games.js` | The 36 games, the daily lineup, scoring |
 | `js/data.js` | Quiz content: films, games, countries, words and so on |
 | `js/art.js` | Picture links for poster, cover, album and landmark games |
 | `js/journey.js` | The Daily Journey: questions, the map, the drive |
 | `js/journey-index.js`, `data/journey/` | Journey countries and one small map file per country, with its answer lists |
 | `js/world.js`, `data/world.json` | Land borders and 500 cities for Border Hop and Pin Drop; the blank world map |
+| `js/footy.js` | The Footy Grid page, player search and rarity |
+| `js/footy-index.js`, `data/footy.json` | The grid's clubs, countries and 3,000 grids; the players (loaded when the grid opens) |
 | `js/leagues.js` | League tables, invite links, optional live sync |
 | `js/ads.js` | Ad slots, sponsor cards |
 | `js/config.js` | **Your settings**: ads, sponsors, tip link, live leagues |
@@ -139,13 +152,15 @@ anything:
    `daily-stack-v10`), so returning players get the new version.
 2. Commit and push to the `main` branch. Pages updates within a minute or two.
 
-## Map credits
+## Credits
 
 Daily Journey and Pin Drop maps use [Natural Earth](https://www.naturalearthdata.com/)
 outlines (public domain). Towns, cities and land borders come from
 [GeoNames](https://www.geonames.org/) (CC BY 4.0). Journey answer lists and how
 well known each city is come from [Wikidata](https://www.wikidata.org/) (CC0).
-The credit line under each Journey map must stay.
+The Footy Grid's players, clubs and countries come from Wikidata too (CC0);
+club badges are drawn as plain colour circles, so no club crests are used.
+The credit lines under each Journey map and the Footy Grid must stay.
 
 ## Adding content
 
@@ -155,5 +170,14 @@ the whole list has been used: the bigger the list, the longer between repeats.
 Add a film, country, word or event in the same format as its neighbours and it
 joins the deck. Keep answers unambiguous: puzzles are checked so that, for
 example, two items in a sort game never share a year.
+
+### Refreshing the football players
+
+Transfers happen, so rebuild `data/footy.json` and `js/footy-index.js` now
+and then (say, after each transfer window). The scripts are in
+`../WebTools/footy/`: run `python3 make_lists.py`, `python3 fetch.py` (it
+downloads from Wikidata's public QLever endpoint), then
+`python3 build_footy.py`, and copy the two files from `out/` into place. The
+grids get rebuilt as well, so publish both files together.
 
 Support: dailystackgame@gmail.com

@@ -4,6 +4,7 @@ import { CONFIG } from "./config.js";
 import { adSlot, fillAds, sponsorFor } from "./ads.js";
 import * as L from "./leagues.js";
 import { renderJourney, journeyBusy, stopJourney, journeyCard, paintJourneyCard, journeyStreak, visited, journeyMarks, flagEmoji } from "./journey.js";
+import { renderFooty, stopFooty, footyCard, footyStreak, footyPlayed, footyLine } from "./footy.js";
 
 const KEY = "daily-stack-v2", OLD_KEY = "daily-stack-web-v1", MAX = 900;
 const AVATARS = ["🦊", "🐸", "🐙", "🦉", "🐼", "🐯", "🦄", "🐝", "🐢", "🐧", "🦖", "🐳", "🦔", "🐨", "🦁", "🐰"];
@@ -22,7 +23,7 @@ const ICON = {
 
 // ---------------- state ----------------
 function fresh() {
-  return { v: 2, me: { id: randomId(12), name: "", avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)] }, prefs: { theme: "auto", sound: true }, days: {}, legacy: [], leagues: [], practice: {}, journeys: {}, trips: { plays: 0, best: 0, seen: [] }, seenIntro: false };
+  return { v: 2, me: { id: randomId(12), name: "", avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)] }, prefs: { theme: "auto", sound: true }, days: {}, legacy: [], leagues: [], practice: {}, journeys: {}, trips: { plays: 0, best: 0, seen: [] }, footy: {}, kicks: { plays: 0, best: 0 }, seenIntro: false };
 }
 function load() {
   let s = null;
@@ -82,18 +83,18 @@ function route() {
   if (h.startsWith("join=")) return { name: "join", code: h.slice(5) };
   if (h.startsWith("league-")) return { name: "league", id: h.slice(7) };
   if (/^day-\d{4}-\d{2}-\d{2}$/.test(h)) return { name: "day", day: h.slice(4) };
-  return { name: ["today", "journey", "trip", "unlimited", "leagues", "stats", "settings", "archive"].includes(h) ? h : "today" };
+  return { name: ["today", "journey", "trip", "footy", "kickabout", "unlimited", "leagues", "stats", "settings", "archive"].includes(h) ? h : "today" };
 }
 function render() {
   const r = route();
-  stopJourney();
-  const tab = { day: "today", archive: "today", league: "leagues", join: "leagues", trip: "journey" }[r.name] || r.name;
+  stopJourney(); stopFooty();
+  const tab = { day: "today", archive: "today", league: "leagues", join: "leagues", trip: "journey", kickabout: "footy" }[r.name] || r.name;
   $$("[data-tab]").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
   $("#streak-chip").textContent = streak();
   if (r.name === "join") return renderJoin(r.code);
   if (r.name === "league") return renderLeague(r.id);
   if (r.name === "day") return r.day < today() ? renderDay(r.day, true) : (location.hash = "today");
-  ({ today: () => renderDay(today(), false), journey: () => renderJourney(main, journeyCtx), trip: () => renderJourney(main, journeyCtx, { practice: true }), unlimited: renderUnlimited, leagues: renderLeagues, stats: renderStats, settings: renderSettings, archive: renderArchive })[r.name]();
+  ({ today: () => renderDay(today(), false), journey: () => renderJourney(main, journeyCtx), trip: () => renderJourney(main, journeyCtx, { practice: true }), footy: () => renderFooty(main, journeyCtx), kickabout: () => renderFooty(main, journeyCtx, { practice: true }), unlimited: renderUnlimited, leagues: renderLeagues, stats: renderStats, settings: renderSettings, archive: renderArchive })[r.name]();
   fillAds(main);
 }
 const busy = () => session?.playing || journeyBusy();
@@ -140,6 +141,7 @@ function renderDay(day, archive) {
   <section class="home-grid">
     ${archive ? "" : todayCard(day)}
     ${archive ? "" : journeyCard(state, day)}
+    ${archive ? "" : footyCard(state, day)}
     <article class="card league-teaser">
       ${leagues.length ? leagueTeaser(leagues[0]) : `<h2>Play with friends</h2><p>Start a league, send the link to your group chat, and see who builds the tallest stack each day.</p><a class="btn primary" href="#leagues">Start a league</a>`}
     </article>
@@ -318,16 +320,18 @@ function dayShareText(day) {
   const j = state.journeys?.[day], lines = [`Daily Stack #${stackNumber(day)}`];
   if (dayDone(day)) lines.push(`🧱 Stack ${dayTotal(day)}/${MAX} ${[...marks(day)].map(m => MARK[m]).join("")}`);
   if (j?.done) lines.push(`🚗 Journey ${flagEmoji(j.iso)} ${j.km.toLocaleString("en-IE")} km (${j.s}%) ${journeyMarks(j)}`);
+  const f = state.footy?.[day]; if (f?.done) lines.push(footyLine(f));
   const s = streak(); if (s > 1) lines.push(`🔥 ${s} day streak`);
   return lines.join("\n");
 }
 function todayCard(day) {
-  const j = state.journeys?.[day], done = dayDone(day);
-  if (!done && !j?.done) return "";
+  const j = state.journeys?.[day], done = dayDone(day), f = state.footy?.[day];
+  if (!done && !j?.done && !f?.done) return "";
   return `<article class="card today-card"><p class="kicker">Your day so far</p>
     <ul class="today-rows">
       <li><span class="tc-ico" aria-hidden="true">🧱</span><span><strong>Stack</strong><small>${done ? `${done}/8 played · ${[...marks(day)].map(m => MARK[m]).join("")}` : "Not started yet"}</small></span><b>${dayTotal(day)}<small>/${MAX}</small></b></li>
       <li><span class="tc-ico" aria-hidden="true">🚗</span><span><strong>Journey ${j?.iso ? flagEmoji(j.iso) : ""}</strong><small>${j?.done ? `${j.s}% of the way` : "Not driven yet"}</small></span><b>${j?.done ? `${j.km.toLocaleString("en-IE")}<small> km</small>` : `<a href="#journey">Go</a>`}</b></li>
+      <li><span class="tc-ico" aria-hidden="true">⚽</span><span><strong>Footy Grid</strong><small>${f?.done ? `${f.c.filter(Boolean).length}/9 squares` : "Not played yet"}</small></span><b>${f?.done ? `${f.s}<small> pts</small>` : `<a href="#footy">Go</a>`}</b></li>
     </ul>
     <button class="btn primary" type="button" data-share-today>${SHARE_ICON.wa} Share your day</button></article>`;
 }
@@ -493,9 +497,10 @@ async function renderJoin(code) {
 
 // ---------------- unlimited, archive, stats, settings ----------------
 function renderUnlimited() {
-  const trips = state.trips || {};
+  const trips = state.trips || {}, kicks = state.kicks || {};
   main.innerHTML = `<header class="page-head"><h1>Unlimited</h1><p>Every game, any time, with a new puzzle each go. Practice scores never touch your daily total or your leagues.</p></header>
     <a class="card trip-card" href="#trip"><span class="trip-ico" aria-hidden="true">🗺️</span><span><strong>Random road trip</strong><small>A Journey through a surprise country: 5 questions, one map.${trips.plays ? ` Best ${trips.best}% · ${trips.plays} trip${trips.plays === 1 ? "" : "s"}` : ""}</small></span><b aria-hidden="true">→</b></a>
+    <a class="card trip-card fg-kick-card" href="#kickabout"><span class="trip-ico" aria-hidden="true">⚽</span><span><strong>Random footy grid</strong><small>Nine squares, any grid from the archive of thousands.${kicks.plays ? ` Best ${kicks.best} pts · ${kicks.plays} grid${kicks.plays === 1 ? "" : "s"}` : ""}</small></span><b aria-hidden="true">→</b></a>
     ${CATEGORIES.map(c => `<section class="cat-row" style="--c:${c.color}"><h2><span class="block-ico">${ICON[c.id]}</span>${esc(c.name)}</h2>
       <div class="mini-grid">${ALL_GAMES.filter(g => g.cat === c.id).map(g => { const p = state.practice[g.id]; return `<button class="mini" type="button" data-practice="${g.id}"><strong>${esc(g.title)}</strong><small>${esc(g.tagline)}</small>${p ? `<span class="best">Best ${p.best} · ${p.plays} play${p.plays === 1 ? "" : "s"}</span>` : ""}</button>`; }).join("")}</div></section>`).join("")}`;
 }
@@ -523,6 +528,7 @@ function renderStats() {
       <div><b>${best}</b><span>Best day</span></div><div><b>${avg}</b><span>Average full stack</span></div>
       <div><b>${complete.length}</b><span>Stacks finished</span></div><div><b>${Object.values(state.practice).reduce((s, p) => s + p.plays, 0)}</b><span>Unlimited plays</span></div>
       <div><b>${journeyStreak(state, t)}</b><span>Journey streak</span></div><div><b>${visited(state).length}</b><span>Countries visited</span></div>
+      <div><b>${footyStreak(state, t)}</b><span>Footy Grid streak</span></div><div><b>${footyPlayed(state)}</b><span>Grids finished</span></div>
     </section>
     <section class="card"><h2>Last 14 days</h2><div class="bars">${last.map(d => { const v = dayTotal(d); return `<div class="bar" title="${esc(niceDate(d, { day: "numeric", month: "short" }))}: ${v}"><span style="height:${Math.max(2, v / MAX * 100)}%"></span><small>${keyDay(d)}</small></div>`; }).join("")}</div></section>
     <section class="card"><h2>By category</h2><ul class="cat-bars">${catAvg.map(({ c, n, avg: a }) => `<li style="--c:${c.color}"><span>${esc(c.name)}</span><span class="track"><i style="width:${a}%"></i></span><b>${n ? a : "–"}</b></li>`).join("")}</ul><p class="note">Average score out of 100 per game in each category.</p></section>`;
@@ -598,7 +604,6 @@ document.addEventListener("keydown", e => {
   if (typing) return;
   session.api?.onKey?.(e);
 });
-$("#theme-btn").addEventListener("click", () => { const order = ["auto", "light", "dark"]; state.prefs.theme = order[(order.indexOf(state.prefs.theme) + 1) % 3]; save(); applyTheme(); toast(`Appearance: ${{ auto: "Auto", light: "Day", dark: "Night" }[state.prefs.theme]}`); });
 $("#sound-btn").addEventListener("click", () => { sound.enabled = !sound.enabled; state.prefs.sound = sound.enabled; save(); paintSoundBtn(); if (sound.enabled) sfx("good"); });
 function paintSoundBtn() { $("#sound-btn").setAttribute("aria-pressed", String(sound.enabled)); $("#sound-btn").classList.toggle("off", !sound.enabled); }
 // Following a link (or pressing Back) while a result or summary is showing closes it.

@@ -1,4 +1,4 @@
-// The game library: 34 games built on 15 engines. Each game's build() turns a
+// The game library: 36 games built on 17 engines. Each game's build() turns a
 // seeded random generator into one puzzle, so a date always gives the same
 // puzzle to every player while the next day is completely different.
 import { $, $$, esc, rng, int, pick, shuffle, sample, judge, suggestions, speedPoints, timer, sfx, clamp, dayNumber } from "./util.js";
@@ -98,7 +98,7 @@ const ratioBand = (lo, mid, hi) => (x, y, band) => {
 };
 
 // New games join the daily stack from this date, so stacks already played stay the same.
-const NEW_GAMES_FROM = "2026-12-07";
+const NEW_GAMES_FROM = "2026-12-07", NEXT_GAMES_FROM = "2026-12-08";
 const GAMES = [
   // ---------------- World ----------------
   { id: "globe-duel", title: "Globe Duel", cat: "world", engine: "duel", tagline: "Bigger, busier or further north?",
@@ -329,6 +329,9 @@ const GAMES = [
         return { ask: "Quick!", text, choices: shuffle(r, [answer, ...wrong].map(String)), answer: String(answer), mono: true };
       }) };
     } },
+  { id: "number-trail", title: "Number Trail", cat: "numbers", engine: "trail", since: NEXT_GAMES_FROM, tagline: "One line through every square",
+    how: "Draw one line from 1 through every square on the board, reaching the numbers in order and finishing on the last one. Drag or tap; go back over the line to undo.",
+    build(r) { const n = r() < 0.5 ? 6 : 7; return { ...trailPuzzle(r, n, n === 6 ? 7 : 9), seconds: 240 }; } },
   { id: "pattern-pulse", title: "Pattern Pulse", cat: "numbers", engine: "quiz", tagline: "What comes next?",
     how: "Four sequences. Spot the rule and pick the next term. Faster answers score more.",
     build(r) { return { rounds: shuffle(r, PATTERN_MAKERS).slice(0, 4).map(make => make(r)) }; } },
@@ -358,6 +361,9 @@ const GAMES = [
   { id: "grid-lock", title: "Grid Lock", cat: "mind", engine: "sudoku", since: NEW_GAMES_FROM, tagline: "A quick 6×6 number puzzle",
     how: "Fill the grid so every row, column and 2×3 box holds 1 to 6 once each. Wrong numbers cost points; finishing inside two minutes scores best.",
     build(r) { return { ...sudoku6(r, 12), seconds: 360 }; } },
+  { id: "crowns", title: "Crowns", cat: "mind", engine: "crowns", since: NEXT_GAMES_FROM, tagline: "One crown per row, column and colour",
+    how: "Place a crown in every row, every column and every colour patch. Crowns can't touch, not even corner to corner. Tap once for ✕, twice for a crown. Solve inside a minute for full points.",
+    build(r) { return { ...crownsPuzzle(r, r() < 0.65 ? 7 : 8), seconds: 300 }; } },
 
   // ---------------- Knowledge ----------------
   { id: "timeline", title: "Timeline", cat: "knowledge", engine: "sort", tagline: "Put history in order",
@@ -477,6 +483,124 @@ function sudoku6(r, clues = 12) {
     if (countSolutions(grid, 2) !== 1) grid[k] = keep;
   }
   return { grid: grid.join(""), solution: sol.join("") };
+}
+
+// ---------- Crowns: one crown in every row, column and colour patch, none touching ----------
+function crownCount(region, n, limit = 2) {
+  let found = 0;
+  const colUsed = Array(n).fill(false), regUsed = Array(n).fill(false);
+  const go = (row, prev) => {
+    if (row === n) return ++found >= limit;
+    for (let c = 0; c < n; c++) {
+      if (colUsed[c] || (prev >= 0 && Math.abs(c - prev) <= 1)) continue;
+      const g = region[row * n + c];
+      if (regUsed[g]) continue;
+      colUsed[c] = regUsed[g] = true;
+      if (go(row + 1, c)) return true;
+      colUsed[c] = regUsed[g] = false;
+    }
+    return false;
+  };
+  go(0, -1);
+  return found;
+}
+// Crowns go down first (no two touching), then each grows a colour patch around it.
+// Patches get a size bias so a few stay small, and only puzzles with one answer are kept.
+function crownsPuzzle(r, n) {
+  for (let attempt = 0; attempt < 5000; attempt++) {
+    let crowns = null;
+    for (let t = 0; t < 200 && !crowns; t++) {
+      const perm = shuffle(r, [...Array(n).keys()]);
+      if (perm.every((c, i) => i === 0 || Math.abs(c - perm[i - 1]) > 1)) crowns = perm;
+    }
+    const region = Array(n * n).fill(-1);
+    crowns.forEach((c, row) => { region[row * n + c] = row; });
+    const bias = Array.from({ length: n }, () => 0.2 + r() * r() * 3);
+    for (let left = n * n - n; left > 0; left--) {
+      const options = [];
+      for (let k = 0; k < n * n; k++) {
+        if (region[k] < 0) continue;
+        const x = k % n, y = Math.floor(k / n);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < n && ny < n && region[ny * n + nx] < 0) options.push([ny * n + nx, region[k]]);
+        }
+      }
+      let roll = r() * options.reduce((sum, o) => sum + bias[o[1]], 0), pick = options[0];
+      for (const o of options) { roll -= bias[o[1]]; if (roll <= 0) { pick = o; break; } }
+      region[pick[0]] = pick[1];
+    }
+    if (crownCount(region, n, 2) === 1) {
+      // colours are shuffled so the patch holding row 1's crown isn't always the first colour
+      const paint = shuffle(r, [...Array(n).keys()]);
+      return { n, region: region.map(g => paint[g]), crowns };
+    }
+  }
+  throw new Error("no crowns puzzle");
+}
+
+// ---------- Number Trail: one path through every square, meeting the numbers in order ----------
+const gridNbrs = (k, n) => { const x = k % n, y = Math.floor(k / n), out = []; if (x > 0) out.push(k - 1); if (x < n - 1) out.push(k + 1); if (y > 0) out.push(k - n); if (y < n - 1) out.push(k + n); return out; };
+function trailCount(n, numbers, limit = 2) {
+  const N = n * n, last = Math.max(...numbers.values()), want = new Int8Array(N);
+  let start = -1, end = -1;
+  for (const [k, v] of numbers) { want[k] = v; if (v === 1) start = k; if (v === last) end = k; }
+  const seen = new Uint8Array(N), adj = Array.from({ length: N }, (_, k) => gridNbrs(k, n));
+  let found = 0, steps = 0;
+  const connected = (head, count) => {
+    const stack = [head], mark = new Uint8Array(N); mark[head] = 1; let reach = 0;
+    while (stack.length) { const k = stack.pop(); for (const j of adj[k]) if (!seen[j] && !mark[j]) { mark[j] = 1; reach++; stack.push(j); } }
+    return reach === N - count;
+  };
+  const go = (head, count, next) => {
+    if (++steps > 300000) return true;
+    if (count === N) { if (head === end) found++; return found >= limit; }
+    if (!connected(head, count)) return false;
+    let forced = -1; // a square with only one way in has to be next
+    for (let k = 0; k < N; k++) {
+      if (seen[k] || k === end) continue;
+      let free = 0; for (const j of adj[k]) if (!seen[j] || j === head) free++;
+      if (free <= 1) { if (!adj[head].includes(k) || forced >= 0) return false; forced = k; }
+    }
+    for (const j of forced >= 0 ? [forced] : adj[head]) {
+      if (seen[j] || (want[j] && want[j] !== next) || (j === end && count + 1 !== N)) continue;
+      seen[j] = 1;
+      if (go(j, count + 1, want[j] ? next + 1 : next)) return true;
+      seen[j] = 0;
+    }
+    return false;
+  };
+  seen[start] = 1; go(start, 1, 2);
+  return steps > 300000 ? limit : found;
+}
+function trailPuzzle(r, n, keep) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    // a random path through every square (always step to the square with fewest ways on)
+    const seen = new Uint8Array(n * n), path = [Math.floor(r() * n * n)];
+    seen[path[0]] = 1;
+    while (path.length < n * n) {
+      const opts = shuffle(r, gridNbrs(path.at(-1), n).filter(k => !seen[k]));
+      if (!opts.length) break;
+      const deg = k => gridNbrs(k, n).filter(j => !seen[j]).length;
+      opts.sort((a, b) => deg(a) - deg(b));
+      seen[opts[0]] = 1; path.push(opts[0]);
+    }
+    if (path.length < n * n) continue;
+    // a number every three steps (every two if that isn't enough), then numbers come off
+    // while the answer stays the only one
+    const numbersOf = ms => new Map(ms.map((i, k) => [path[i], k + 1]));
+    const every = gap => { const ms = []; for (let i = 0; i < path.length; i += gap) ms.push(i); if (ms.at(-1) !== path.length - 1) ms.push(path.length - 1); return ms; };
+    let marks = every(3);
+    if (trailCount(n, numbersOf(marks)) !== 1) marks = every(2);
+    if (trailCount(n, numbersOf(marks)) !== 1) continue;
+    for (const i of shuffle(r, marks.slice(1, -1))) {
+      if (marks.length <= keep) break;
+      const fewer = marks.filter(m => m !== i);
+      if (trailCount(n, numbersOf(fewer)) === 1) marks = fewer;
+    }
+    return { n, path, numbers: [...numbersOf(marks)] };
+  }
+  throw new Error("no trail puzzle");
 }
 
 // ---------- No Vowels ----------
@@ -1205,7 +1329,7 @@ export const ENGINES = {
     const LIMIT = (p.seconds || 360) * 1000, started = performance.now();
     api.answers = () => [`Solution: ${[0, 1, 2, 3, 4, 5].map(r => sol.slice(r * 6, r * 6 + 6).join("")).join(" / ")}`];
     host.innerHTML = `${hud([["Mistakes", "0/5", "miss"], ["Left", blanks, "left"], ["Time", "0:00", "time"]])}
-      <div class="grid6-wrap"><div class="grid6" role="grid" aria-label="Number grid">${cells.map((v, k) => `<button type="button" class="g6 ${given[k] ? "given" : ""} c${k % 6} r${Math.floor(k / 6)}" data-k="${k}" aria-label="Row ${Math.floor(k / 6) + 1}, column ${k % 6 + 1}">${v || ""}</button>`).join("")}</div>
+      <div class="grid6-wrap"><div class="grid6" role="group" aria-label="Number grid">${cells.map((v, k) => `<button type="button" class="g6 ${given[k] ? "given" : ""} c${k % 6} r${Math.floor(k / 6)}" data-k="${k}" aria-label="Row ${Math.floor(k / 6) + 1}, column ${k % 6 + 1}">${v || ""}</button>`).join("")}</div>
       <div class="pad6">${[1, 2, 3, 4, 5, 6].map(n => `<button type="button" class="btn" data-n="${n}">${n}</button>`).join("")}</div>
       <p class="note">Fill the grid so every row, column and 2×3 box has 1 to 6 once each. Wrong numbers cost points.</p></div>`;
     const btns = $$(".g6", host);
@@ -1303,6 +1427,196 @@ export const ENGINES = {
     };
     play();
     return () => clock?.stop();
+  },
+  // Crowns: tap a square for ✕, again for a crown, again to clear. Drag to cross out a run of squares.
+  crowns(host, p, api) {
+    const n = p.n, N = n * n, marks = Array(N).fill(0); // 0 empty, 1 cross, 2 crown
+    let done = false, hints = 0, clock = null;
+    const LIMIT = (p.seconds || 300) * 1000, started = performance.now();
+    const sol = new Set(p.crowns.map((c, row) => row * n + c));
+    api.answers = () => [`Crowns: ${p.crowns.map((c, row) => `row ${row + 1} column ${c + 1}`).join(", ")}`];
+    const edge = k => {
+      // thick lines between patches (the board's own border covers the outside)
+      const x = k % n, y = Math.floor(k / n), g = p.region[k];
+      return [y > 0 && p.region[k - n] !== g ? "bt" : "", x < n - 1 && p.region[k + 1] !== g ? "br" : "", y < n - 1 && p.region[k + n] !== g ? "bb" : "", x > 0 && p.region[k - 1] !== g ? "bl" : ""].filter(Boolean).join(" ");
+    };
+    host.innerHTML = `${hud([["Crowns", `0/${n}`, "placed"], ["Hints", "0", "hints"], ["Time", "0:00", "time"]])}
+      <div class="crown-wrap"><div class="crown-board" style="--n:${n}" role="group" aria-label="Crowns board">${marks.map((_, k) => `<button type="button" class="cz g${p.region[k]} ${edge(k)}" data-k="${k}" aria-label="Row ${Math.floor(k / n) + 1}, column ${k % n + 1}: empty"></button>`).join("")}</div>
+      <div class="row center"><button class="btn small" type="button" data-hint>Hint −15</button><button class="btn small" type="button" data-clear>Clear</button></div>
+      <p class="note">One crown in every row, every column and every colour patch. Crowns can't touch, not even corner to corner. Tap once for ✕, twice for a crown. Drag to cross out squares.</p></div>`;
+    const cells = $$(".cz", host), board = $(".crown-board", host);
+    const clashes = () => {
+      const bad = new Set(), crowns = marks.flatMap((m, k) => m === 2 ? [k] : []);
+      for (const a of crowns) for (const b of crowns) {
+        if (a >= b) continue;
+        const ax = a % n, ay = Math.floor(a / n), bx = b % n, by = Math.floor(b / n);
+        if (ax === bx || ay === by || p.region[a] === p.region[b] || (Math.abs(ax - bx) <= 1 && Math.abs(ay - by) <= 1)) { bad.add(a); bad.add(b); }
+      }
+      return { bad, crowns };
+    };
+    const paint = () => {
+      const { bad, crowns } = clashes();
+      cells.forEach((c, k) => {
+        c.classList.toggle("x", marks[k] === 1); c.classList.toggle("crown", marks[k] === 2); c.classList.toggle("clash", bad.has(k));
+        c.textContent = marks[k] === 2 ? "👑" : marks[k] === 1 ? "✕" : "";
+        c.setAttribute("aria-label", `Row ${Math.floor(k / n) + 1}, column ${k % n + 1}: ${["empty", "crossed out", "crown"][marks[k]]}`);
+      });
+      setHud(host, "placed", `${crowns.length}/${n}`);
+      return { bad, crowns };
+    };
+    const secs = () => Math.round((performance.now() - started) / 1000);
+    const end = (score, solved) => {
+      if (done) return; done = true; clearInterval(clock);
+      const t = secs();
+      api.feedback(solved, solved ? `Solved! +${score}` : "Out of time", true, 1400);
+      api.later(() => api.finish(score, [`${solved ? "Solved" : "Unsolved"} in ${Math.floor(t / 60)}m ${String(t % 60).padStart(2, "0")}s${hints ? ` with ${hints} hint${hints === 1 ? "" : "s"}` : ""}`]), 1200);
+    };
+    const check = () => {
+      const { bad, crowns } = paint();
+      if (crowns.length === n && !bad.size) {
+        sfx("win"); cells.forEach(c => c.classList.toggle("won", marks[+c.dataset.k] === 2));
+        end(Math.max(25, Math.round(100 - Math.max(0, secs() - 60) / 2.4 - hints * 15)), true);
+      }
+    };
+    const set = (k, v) => { if (done || marks[k] === v) return; marks[k] = v; };
+    // pointer: a tap cycles the square, a drag crosses out every empty square it passes
+    let press = null;
+    const cellAt = e => { const el = document.elementFromPoint(e.clientX, e.clientY)?.closest(".cz"); return el && board.contains(el) ? +el.dataset.k : -1; };
+    board.addEventListener("pointerdown", e => {
+      const k = cellAt(e); if (k < 0 || done) return;
+      e.preventDefault(); press = { k, moved: false, id: e.pointerId };
+      board.setPointerCapture?.(e.pointerId);
+    });
+    board.addEventListener("pointermove", e => {
+      if (!press || e.pointerId !== press.id) return;
+      const k = cellAt(e);
+      if (k < 0 || (k === press.k && !press.moved)) return;
+      if (!press.moved) { press.moved = true; if (marks[press.k] === 0) set(press.k, 1); }
+      if (marks[k] === 0) { set(k, 1); sfx("tap"); paint(); }
+    });
+    const release = e => {
+      if (!press || e.pointerId !== press.id) return;
+      const { k, moved } = press; press = null;
+      if (!moved) { set(k, (marks[k] + 1) % 3); sfx(marks[k] === 2 ? "drop" : "tap"); }
+      check();
+    };
+    board.addEventListener("pointerup", release);
+    board.addEventListener("pointercancel", () => { press = null; paint(); });
+    board.addEventListener("keydown", e => {
+      const k = +e.target.dataset?.k; if (Number.isNaN(k)) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); set(k, (marks[k] + 1) % 3); check(); }
+      const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -n, ArrowDown: n }[e.key];
+      if (move) { e.preventDefault(); cells[(k + move + N) % N].focus(); }
+    });
+    $("[data-hint]", host).addEventListener("click", () => {
+      if (done) return;
+      const k = [...sol].find(x => marks[x] !== 2);
+      if (k === undefined) return;
+      // clear anything wrong in its row, then place it
+      for (let c = 0; c < n; c++) { const j = Math.floor(k / n) * n + c; if (marks[j] === 2 && !sol.has(j)) marks[j] = 0; }
+      marks[k] = 2; hints++; setHud(host, "hints", hints);
+      sfx("drop"); cells[k].classList.add("hinted"); check();
+    });
+    $("[data-clear]", host).addEventListener("click", () => { if (done) return; marks.fill(0); sfx("tap"); paint(); });
+    clock = setInterval(() => {
+      const ms = performance.now() - started, t = Math.floor(ms / 1000);
+      setHud(host, "time", `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
+      if (ms >= LIMIT) { const right = marks.filter((m, k) => m === 2 && sol.has(k)).length; end(Math.round(40 * right / n), false); }
+    }, 250);
+    paint();
+    return () => clearInterval(clock);
+  },
+  // Number Trail: drag (or tap square by square) from 1 through every square, meeting the numbers in order.
+  trail(host, p, api) {
+    const n = p.n, N = n * n, num = new Map(p.numbers), last = Math.max(...num.values());
+    const start = [...num].find(([, v]) => v === 1)[0];
+    let path = [start], done = false, hints = 0, clock = null;
+    const LIMIT = (p.seconds || 240) * 1000, started = performance.now();
+    api.answers = () => [`The trail: ${p.path.map(k => num.get(k) ? `[${num.get(k)}]` : "·").join(" ")}`];
+    host.innerHTML = `${hud([["Filled", `1/${N}`, "filled"], ["Next", "2", "next"], ["Time", "0:00", "time"]])}
+      <div class="trail-wrap"><div class="trail-board" style="--n:${n}" role="group" aria-label="Number Trail board">
+        <svg class="trail-line" viewBox="0 0 ${n} ${n}" aria-hidden="true"><polyline points=""/></svg>
+        ${Array.from({ length: N }, (_, k) => `<button type="button" class="tz" data-k="${k}" aria-label="Row ${Math.floor(k / n) + 1}, column ${k % n + 1}${num.has(k) ? `, number ${num.get(k)}` : ""}">${num.has(k) ? `<b>${num.get(k)}</b>` : ""}</button>`).join("")}
+      </div>
+      <div class="row center"><button class="btn small" type="button" data-undo>Undo</button><button class="btn small" type="button" data-hint>Hint −15</button><button class="btn small" type="button" data-clear>Start again</button></div>
+      <p class="note">Draw one line from 1 that passes through every square, reaching the numbers in order and finishing on ${last}. Drag, or tap the squares one by one. Go back over your line to undo.</p></div>`;
+    const cells = $$(".tz", host), board = $(".trail-board", host), line = $(".trail-line polyline", host);
+    const nextNum = () => { let v = 1; for (const k of path) if (num.has(k)) v = num.get(k); return v + 1; };
+    const paint = () => {
+      const on = new Set(path), head = path.at(-1);
+      cells.forEach((c, k) => { c.classList.toggle("on", on.has(k)); c.classList.toggle("head", k === head); });
+      line.setAttribute("points", path.map(k => `${k % n + 0.5},${Math.floor(k / n) + 0.5}`).join(" "));
+      setHud(host, "filled", `${path.length}/${N}`); setHud(host, "next", nextNum() > last ? "—" : nextNum());
+    };
+    const secs = () => Math.round((performance.now() - started) / 1000);
+    const end = (score, solved) => {
+      if (done) return; done = true; clearInterval(clock);
+      const t = secs();
+      api.feedback(solved, solved ? `Solved! +${score}` : "Out of time", true, 1400);
+      api.later(() => api.finish(score, [`${solved ? "Solved" : "Unsolved"} in ${Math.floor(t / 60)}m ${String(t % 60).padStart(2, "0")}s${hints ? ` with ${hints} hint${hints === 1 ? "" : "s"}` : ""}`]), 1200);
+    };
+    const adjacent = (a, b) => gridNbrs(a, n).includes(b);
+    let bumped = -1;
+    const bump = (k, why) => { if (bumped === k) return; bumped = k; cells[k].classList.remove("shake"); void cells[k].offsetWidth; cells[k].classList.add("shake"); if (why) api.feedback(false, why); };
+    const step = k => {
+      if (done || k < 0) return false;
+      const at = path.indexOf(k);
+      if (at >= 0) { // going back over the line rubs it out
+        if (at < path.length - 1) { path = path.slice(0, at + 1); sfx("tap"); paint(); }
+        return true;
+      }
+      if (!adjacent(path.at(-1), k)) return false;
+      if (num.has(k) && num.get(k) !== nextNum()) { bump(k, `Get to ${nextNum()} first`); return false; }
+      if (num.get(k) === last && path.length + 1 < N) { bump(k, `Fill every square before ${last}`); return false; }
+      path.push(k); bumped = -1; sfx(num.has(k) ? "good" : "tap"); paint();
+      if (path.length === N) { sfx("win"); board.classList.add("won"); end(Math.max(25, Math.round(100 - Math.max(0, secs() - 45) / 2 - hints * 15)), true); }
+      return true;
+    };
+    // drag: every square the finger passes over is a step (skipped squares are filled in along a straight run)
+    let drag = null;
+    const cellAt = e => { const el = document.elementFromPoint(e.clientX, e.clientY)?.closest(".tz"); return el && board.contains(el) ? +el.dataset.k : -1; };
+    board.addEventListener("pointerdown", e => {
+      const k = cellAt(e); if (k < 0 || done) return;
+      e.preventDefault(); board.setPointerCapture?.(e.pointerId);
+      drag = { id: e.pointerId, last: k };
+      if (path.includes(k)) step(k); else if (!step(k)) bump(k, adjacent(path.at(-1), k) ? "" : "Carry on from the end of your line");
+    });
+    board.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const k = cellAt(e);
+      if (k < 0 || k === drag.last) return;
+      drag.last = k;
+      if (path.length > 1 && k === path.at(-2)) { path.pop(); sfx("tap"); paint(); return; }
+      step(k);
+    });
+    const stop = e => { if (drag && e.pointerId === drag.id) drag = null; };
+    board.addEventListener("pointerup", stop); board.addEventListener("pointercancel", stop);
+    board.addEventListener("keydown", e => {
+      const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -n, ArrowDown: n }[e.key];
+      if (!move) return;
+      e.preventDefault();
+      const head = path.at(-1), k = head + move;
+      if (k < 0 || k >= N || (Math.abs(move) === 1 && Math.floor(k / n) !== Math.floor(head / n))) return;
+      if (path.length > 1 && k === path.at(-2)) { path.pop(); paint(); } else step(k);
+      cells[path.at(-1)].focus();
+    });
+    $("[data-undo]", host).addEventListener("click", () => { if (!done && path.length > 1) { path.pop(); sfx("tap"); paint(); } });
+    $("[data-clear]", host).addEventListener("click", () => { if (!done) { path = [start]; sfx("tap"); paint(); } });
+    $("[data-hint]", host).addEventListener("click", () => {
+      if (done) return;
+      // keep the part of the line that matches the answer, then draw the next four squares
+      let ok = 0; while (ok < path.length && path[ok] === p.path[ok]) ok++;
+      path = p.path.slice(0, Math.max(1, ok)); hints++;
+      for (let i = 0; i < 4 && path.length < N - 1; i++) path.push(p.path[path.length]);
+      sfx("drop"); paint();
+    });
+    clock = setInterval(() => {
+      const ms = performance.now() - started, t = Math.floor(ms / 1000);
+      setHud(host, "time", `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
+      if (ms >= LIMIT) { let ok = 0; while (ok < path.length && path[ok] === p.path[ok]) ok++; end(Math.round(40 * ok / N), false); }
+    }, 250);
+    paint();
+    return () => clearInterval(clock);
   }
 };
 
