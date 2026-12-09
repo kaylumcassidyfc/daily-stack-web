@@ -22,8 +22,8 @@ SITE = [
     "fonts/fredoka.woff2", "fonts/nunito.woff2", "setup/leagues.sql",
     "js/ads.js", "js/app.js", "js/art.js", "js/config.js", "js/data.js", "js/games.js",
     "js/journey.js", "js/journey-index.js", "js/leagues.js", "js/util.js", "js/world.js",
-    "js/footy.js", "js/footy-index.js",
-    "data/world.json", "data/footy.json",
+    "js/footy.js", "js/footy-index.js", "js/wordbank.js", "js/charts-index.js",
+    "data/world.json", "data/footy.json", "data/charts.json",
 ]
 # One small map file per Journey country, named in the index the app uses.
 index = open(SITE_ROOT + "js/journey-index.js").read()
@@ -34,7 +34,9 @@ TOOLS = [
     "footy/make_lists.py", "footy/fetch.py", "footy/build_footy.py", "footy/national_teams.rq",
     "tests/smoke.mjs", "tests/lineups.mjs", "tests/flow.mjs", "tests/play.mjs", "tests/pages.mjs",
     "tests/new_games.mjs", "tests/footy_test.mjs", "tests/puzzles_test.mjs", "tests/journey_open.mjs",
-    "tests/sw_check.mjs", "tests/live_check.mjs", "tests/review_shots.mjs",
+    "tests/sw_check.mjs", "tests/live_check.mjs", "tests/review_shots.mjs", "tests/more_games.mjs",
+    "charts/wiki.py", "charts/tables.py", "charts/build_charts.py", "charts/finalize.py",
+    "wordbank/also.py",
 ]
 EXTRA = [f for f in sys.argv[2:]]  # more tool files, relative to this folder, if a new one isn't in TOOLS yet
 

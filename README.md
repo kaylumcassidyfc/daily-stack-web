@@ -10,12 +10,16 @@ Play: https://kaylumcassidyfc.github.io/daily-stack-web/
 
 ## What's in it
 
-- **36 games, 8 a day.** Each category has 3 to 6 games and the lineup rotates, so
+- **42 games, 8 a day.** Each category has 3 to 7 games in the daily rotation, so
   the same game never shows up two days running. One game a day is worth double.
   Border Hop, Pin Drop, Grid Lock and No Vowels joined the daily lineup on
-  7 December 2026; Crowns (one crown per row, column and colour patch) and
-  Number Trail (one line through every square, numbers in order) join on
-  8 December. New games are in Unlimited straight away.
+  7 December 2026; Crowns and Number Trail on 8 December. On 10 December six more
+  join: Sorted (sixteen words, four hidden groups), Sum Thing (crack a hidden
+  sum in six tries), Theme Hunt (trace the theme words on a letter board),
+  Album Run, Box Office Top 5 and Critics' Top 5 (name a year's top five
+  films or best-reviewed games, with hints that cost points). Box Office Bet,
+  Rating Battle and Odd Orbit leave the daily rotation that day but stay in
+  Unlimited. New games are in Unlimited straight away, marked "New".
 - **Fresh puzzles every day.** Puzzles are generated from the date, so everyone
   gets the same stack on the same day without a server. A new stack starts at
   local midnight.
@@ -63,7 +67,9 @@ won't work, because browsers block the scripts from a file.
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and all styling |
 | `js/app.js` | Screens, saving, leagues UI, sharing |
-| `js/games.js` | The 36 games, the daily lineup, scoring |
+| `js/games.js` | The 42 games, the daily lineup, scoring |
+| `js/wordbank.js` | Sorted's groups and Theme Hunt's themes |
+| `js/charts-index.js`, `data/charts.json` | Yearly box office and best-reviewed games charts (from Wikipedia), loaded when a chart game opens |
 | `js/data.js` | Quiz content: films, games, countries, words and so on |
 | `js/art.js` | Picture links for poster, cover, album and landmark games |
 | `js/journey.js` | The Daily Journey: questions, the map, the drive |

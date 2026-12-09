@@ -1,5 +1,5 @@
-const APP = new URL("../../WebApp/", import.meta.url).pathname; // the site folder
-const SHOTS = new URL("./shots/", import.meta.url).pathname; // screenshots land here
+const APP = new globalThis.URL("../../WebApp/", import.meta.url).pathname; // the site folder
+const SHOTS = new globalThis.URL("./shots/", import.meta.url).pathname; // screenshots land here
 for (const d of ["", "rev/", "open/"]) (await import("node:fs")).mkdirSync(SHOTS + d, { recursive: true });
 import { chromium } from "playwright-core";
 const out = SHOTS;

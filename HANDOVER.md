@@ -4,7 +4,7 @@ Everything needed to keep working on the Daily Stack website without the chat it
 was built in. Read this first, then `README.md` (owner-facing setup: ads,
 sponsors, live leagues, credits).
 
-Last updated: 9 December 2026 (site version: service-worker cache `daily-stack-v12`).
+Last updated: 9 December 2026 (site version: service-worker cache `daily-stack-v13`).
 
 ## 1. What it is
 
@@ -69,7 +69,8 @@ Repo: https://github.com/kaylumcassidyfc/daily-stack-web (branch `main`, GitHub 
 │   ├── package.json   ← playwright-core for the browser tests (node_modules is local only)
 │   ├── tests/         ← smoke test + Playwright browser tests (see §5)
 │   ├── footy/         ← rebuilds data/footy.json + js/footy-index.js from Wikidata
-│   └── charts/        ← (in progress) builds the year charts from Wikipedia, see §9
+│   ├── charts/        ← builds data/charts.json + js/charts-index.js from Wikipedia (§3 "Chart games")
+│   └── wordbank/      ← also.py regenerates ALSO in js/wordbank.js (Sorted's overlap list)
 ├── DailyStack/, DailyStack.xcodeproj, Backend/, SupportSite/, Tests/, *.md
 │                      ← an OLDER native iOS version and its App Store docs. Not the
 │                        current focus; the web app has replaced it for now.
@@ -88,6 +89,8 @@ and caches.
 | `styles.css` | All styling. Chunky "sticker" look: thick ink borders, offset shadows, Fredoka (display) + Nunito (body) fonts in `fonts/`. Light and dark themes via CSS variables |
 | `js/app.js` | Router (`location.hash`), screens, saving, results, sharing, leagues UI, stats |
 | `js/games.js` | Every stack game: `CATEGORIES`, the `GAMES` list, puzzle generators, the `ENGINES`, `lineupFor`, `puzzleFor` |
+| `js/wordbank.js` | Sorted's `GROUPS` (name, level 1–4, domain, words, rules) and `ALSO` (other groups each word could fit); Theme Hunt's `THEMES` |
+| `js/charts-index.js`, `data/charts.json` | The chart games' yearly top fives (fetched when a chart game opens) |
 | `js/util.js` | Helpers: `$`/`$$`, `esc`, seeded `rng`, `shuffle`, `sample`, `dayNumber`, `addDays`, `judge` (fuzzy answer check), `suggestions`, `timer`, `speedPoints`, `sfx`, `confetti` |
 | `js/data.js` | Quiz content: COUNTRIES, FILMS, VIDEO_GAMES, ARTISTS, SONGS, ANAGRAMS, CIPHERS, LINKS, CLUE_DROPS, ODD, EVENTS, ELEMENTS, BOOKS, PASSAGES, CHARACTERS… |
 | `js/art.js` | Image links: POSTERS `{title, year, image}`, COVERS `{answer, image, hint}`, ALBUMS `{title, artist, year, image}`, LANDMARKS. Images are hotlinked (Wikimedia, Apple, TMDB, IGDB) |
@@ -96,7 +99,7 @@ and caches.
 | `js/footy.js`, `js/footy-index.js`, `data/footy.json` | The Footy Grid (players file loads only when the grid opens) |
 | `js/leagues.js`, `setup/leagues.sql` | Leagues: scores travel inside invite links; optional Supabase live sync |
 | `js/ads.js`, `js/config.js` | Ad and sponsor slots; owner settings |
-| `service-worker.js` | Offline cache. **`CACHE` must be bumped on every publish** (currently `daily-stack-v12`) |
+| `service-worker.js` | Offline cache. **`CACHE` must be bumped on every publish** (currently `daily-stack-v13`) |
 | `manifest.webmanifest`, icons, `og.png` | Install-as-app and link previews |
 
 ### Saved data
@@ -121,18 +124,31 @@ top-level keys safely.
 - The star game comes from the seed `order|{date}`.
 - `puzzleFor(gameId, seed)`: a date seed (`YYYY-MM-DD`) gives the daily
   puzzle; any other seed gives an Unlimited puzzle. The game's
-  `build(r, deal)` receives:
+  `build(r, deal, ctx)` receives:
   - a seeded rng `r`;
   - a dealer `deal(pool, count, {slot, stride})` that hands out items from a
     shuffled deck of the pool. The deck position is the game's appearance
-    number, so nothing repeats until the pool is used up.
+    number, so nothing repeats until the pool is used up;
+  - `ctx.day`, the date for a daily puzzle (null in Unlimited). Pattern Pulse
+    uses it to switch to typed answers only from 2026-12-10.
+- `ROTATE` (just above `lineupFor`) moves the Games and Words rotations on one
+  step from 2026-12-10, because the new pool sizes would otherwise have
+  repeated the day before's game in those two categories.
 
 **Golden rule: a date's stack must never change once people may have played
 it.** New games get `since: "<tomorrow's date>"`, which `inPlay()` respects.
 Adding or removing games changes `len` for a category and so reshuffles
 *future* days, which is fine, but never past days or today. To retire a game
 from the daily stack while keeping it in Unlimited, give it
-`until: "<date>"` (planned; see §9).
+`until: "<date>"` (tomorrow or later). If a pool change makes tomorrow repeat
+today's game in a category, add an offset in `ROTATE` (see
+`lineups.mjs`/`smoke.mjs`, which flag repeats).
+
+**Puzzles must come out the same in every browser.** Never call `r()` inside a
+`sort()` comparator: engines compare in different orders, so Chrome and
+Safari would deal different puzzles. Draw the random numbers first, then sort
+(see `sortedPuzzle`). `more_games.mjs` compares every game's daily puzzle in
+Chrome against Node for 30 days.
 
 After any change to `games.js`, check that today's and past lineups and
 puzzles are unchanged. Compare against a backup copy of the old file:
@@ -159,9 +175,9 @@ and `wireAnswer()` (a text box with suggestions), and `timer()`.
 
 | Engine | What it does | Games |
 | --- | --- | --- |
-| duel | 6 head-to-heads, pick the bigger value | Globe Duel, Box Office Bet, Rating Battle |
+| duel | 6 head-to-heads, pick the bigger value (posters and covers shown) | Globe Duel, Box Office Bet\*, Rating Battle\* |
 | sprint | 40–45 s of 4-choice questions with combos | Capital Rush, Flag Frenzy, Quick Maths, Colour Clash, Element Sprint |
-| sort | Drag 5 items into order; score = correctly ordered pairs | Release Run, Box Office Blitz, Release Quest, Timeline, Shelf Run |
+| sort | Drag 5 items into order; score = correctly ordered pairs | Release Run, Box Office Blitz, Release Quest, Album Run, Timeline, Shelf Run |
 | peek | An image uncovers tile by tile; type the answer | World Window, Poster Peek, Cover Peek, Album Peek |
 | clues | Typed answers with clue ladders or hints | Who's the Artist?, Lyric Line, Triple Link, Clue Drop, Passage Hunt, Character File |
 | yearguess | Dial in the year | Time Machine |
@@ -169,17 +185,63 @@ and `wireAnswer()` (a text box with suggestions), and `timer()`.
 | memory | Remember the glowing tiles | Memory Grid |
 | cipher | Six-letter word with checks | Cipher Six |
 | anagram | Unscramble five words | Anagram Sprint |
-| quiz | 4-choice rounds | Pattern Pulse, Odd Orbit |
+| quiz | 4-choice rounds, or `typed` answers on a keypad | Pattern Pulse (typed from 2026-12-10), Odd Orbit\* |
 | hop | Chain of bordering countries | Border Hop |
 | pindrop | Tap cities on a blank map | Pin Drop |
 | sudoku | 6×6 with one solution | Grid Lock |
 | vowels | Names with the vowels removed | No Vowels |
 | crowns | One crown per row, column and colour, none touching (one-solution generator) | Crowns |
 | trail | One path through every square, numbers in order (one-solution generator) | Number Trail |
+| groups | 16 tiles, four hidden groups, 4 mistakes, "one away" | Sorted |
+| equation | Find a hidden 8-character sum in 6 tries; right, misplaced and absent colours | Sum Thing |
+| hunt | Trace theme words on a 6×8 letter board that they fill exactly | Theme Hunt |
+| chart | A year's top five with titles hidden; type titles, buy hints, 10 misses | Box Office Top 5, Critics' Top 5 |
 
-That's 36 games as of v12. Games joined the daily stack on these dates: Border
-Hop, Pin Drop, Grid Lock and No Vowels on 2026-12-07; Crowns and Number Trail
-on 2026-12-08.
+\* Unlimited only from 2026-12-10 (`until`).
+
+That's 42 games on 21 engines as of v13. Games joined the daily stack on these
+dates: Border Hop, Pin Drop, Grid Lock and No Vowels on 2026-12-07; Crowns and
+Number Trail on 2026-12-08; Sorted, Sum Thing, Theme Hunt, Album Run, Box
+Office Top 5 and Critics' Top 5 on 2026-12-10. Unlimited shows a "New" tag on
+a game until two weeks after its `since` date.
+
+### The new generators
+
+- **Sorted** (`sortedPuzzle`): deals six fresh groups per level from
+  `SORT_DECKS`, tries combinations freshest first, and keeps the first one
+  whose 16 tiles split into four groups in exactly one way (`groupSplits`).
+  Membership comes from the word lists, `ALSO`, and computed rules (hidden
+  words, palindromes, anagram sets). Score 100/88/76/64 by mistakes; a loss
+  scores 12 per group found.
+- **Sum Thing** (`sumPuzzle`): a random valid 8-character equation with
+  normal operator precedence; avoids ×1, ÷1 and lone zeros.
+- **Theme Hunt** (`huntPuzzle`): picks theme words whose lengths total 48,
+  lays a king-move path over the 6×8 board (no crossing diagonals), and cuts
+  it into the words. Hints cost 12; slow solves lose a little.
+
+### Chart games (Box Office Top 5, Critics' Top 5)
+
+- **Play:** five rows (rank, then gross and distributor, or Metascore,
+  platforms and publisher). Type any title; a match fills its row. Each title
+  is worth 18 minus the hints bought for it (never below 2). Hints: genre,
+  release month, director, lead star, co-stars, story, blurred poster and
+  letters (films); genre, month, series, developer, story, cover and letters
+  (games). Ten misses ends it; banking early is allowed. Bonus = misses left
+  × titles found ÷ 5. Typos count, but not a different sequel number.
+- **Data:** `data/charts.json` is `{v, film:[{y, k, part, rows}], game:[{y, part, rows}], names}`.
+  `part` 0 is numbers 1–5 and part 1 is numbers 6–10. Film rows are
+  `{t, a (aliases), g (gross $), d (distributor), img, h:{genre, month, dir, cast, story}}`;
+  game rows are `{t, a, s (Metascore), p (platforms), pub, img, h:{genre, month, dev, series, story}}`.
+  Stories have the title masked with ▢▢▢. `k` is "US" for 1977–1987, where
+  Wikipedia only lists North American grosses.
+- **Building:** in `WebTools/charts/`, `python3 build_charts.py` (fetches and
+  caches Wikipedia pages, writes `out/raw.json`) then `python3 finalize.py`
+  (filters to well-known titles, writes `data/charts.json` and
+  `js/charts-index.js`). Both re-run in seconds from the cache.
+- **Frozen order:** the daily deal is an index into `charts.json`, so any
+  change to it (or to `CHART_COUNTS`) changes past days' charts. To add
+  years, keep the old list as it is and add a new game version with a
+  `since` date, or deal the new charts from a separate deck from a future date.
 
 ### Daily Journey (`journey.js`)
 
@@ -217,7 +279,9 @@ on 2026-12-08.
 - **Wikidata (CC0):** Journey answers, footballers.
 - **Natural Earth (public domain):** maps.
 - **GeoNames (CC BY 4.0):** towns and borders.
-- **Wikipedia (CC BY-SA):** planned year charts.
+- **Wikipedia (CC BY-SA 4.0):** the chart games' data. Credited in
+  `privacy.html` and README, and linked ("Chart from Wikipedia") on every
+  finished chart.
 - **flagcdn.com:** flags.
 - **Images:** hotlinked posters and covers.
 
@@ -247,6 +311,7 @@ tests from `WebTools/tests/`. Screenshots go to `WebTools/tests/shots/`.
 | `node pages.mjs` | Every page in light and dark, plus privacy.html; checks for console errors |
 | `node new_games.mjs` | Border Hop, Pin Drop, Grid Lock, No Vowels |
 | `node puzzles_test.mjs` | Crowns and Number Trail |
+| `node more_games.mjs [phone\|desk\|both] [dark]` | Box Office Top 5, Critics' Top 5, Sorted, Sum Thing, Theme Hunt, Pattern Pulse (typed) and Album Run, played as daily games with the browser clock set to a day that has them; also checks Chrome and Node deal identical puzzles |
 | `node footy_test.mjs` | Footy Grid on phone and desktop, dark mode |
 | `node journey_open.mjs phone "#journey" dark` | Plays a whole Journey (arguments: device, hash, theme) |
 | `node sw_check.mjs` | Service worker installs, caches, and works offline |
@@ -316,61 +381,34 @@ publishing goes through the GitHub API with the logged-in `gh` CLI:
   - 192px icon, app shortcuts, canonical link, README and privacy credits.
 - **9 December 2026:** this handover file, durable tools in `WebTools/`
   (publish script and tests), and a tools backup in the repo.
+- **v13 (9 December 2026, games join 10 December):**
+  - Sorted, Sum Thing, Theme Hunt, Album Run, Box Office Top 5 and
+    Critics' Top 5 (the owner's boxofficega.me request, as an original
+    yearly-chart game);
+  - Box Office Bet, Rating Battle and Odd Orbit leave the daily stack
+    (Unlimited only);
+  - posters, covers and album art in the duel, sort and Time Machine games;
+  - Pattern Pulse uses typed keypad answers;
+  - "New" tags in Unlimited;
+  - fixes: a duplicated block in `ENGINES` had replaced the typed quiz with the
+    old one; Sorted dealt different puzzles in different browsers (`r()` in a
+    sort comparator); `flow.mjs` and `live_check.mjs` shadowed `URL`.
 
 ## 9. In progress / next (as of 9 December 2026)
 
 The owner asked for every game to be reviewed and improved, new daily games
 in the style of NYT and LinkedIn puzzles, and the site to be "as fun as
-possible". Specifically, they want the box office game and the video game
-game to work like boxofficega.me.
+possible", including box office and video game games that play like
+boxofficega.me. v13 delivers the games plan (see §8).
 
-That game shows the top-5 chart for a historical box-office weekend with the
-titles hidden. Rows show rank, last week's rank, distributor, weekend gross,
-total gross and weeks in release. You type film titles to uncover rows, each
-film is worth points, hints cost points, and 10 wrong guesses ends it, with
-bonus points for misses left.
+Still to do, in order:
 
-Plan (all new games use `since: "2026-12-10"` or later):
-
-1. **Chart games** (replace Box Office Bet and Rating Battle in the daily
-   stack, keep them in Unlimited):
-   - **Film:** "the top 5 films of YEAR at the worldwide box office", from
-     Wikipedia "YEAR in film" › *Highest-grossing films* (1982 onwards).
-   - **Video games:** "the best-reviewed games of YEAR", from "YEAR in video
-     games" › *Critically acclaimed games/titles*. Dedupe, drop ports and
-     remasters, and keep only well-known games.
-   - **Hints per title,** each costing points: genre, release month,
-     director or developer, stars or series, a blurred poster or cover, a
-     one-line story.
-   - **Builder:** `WebTools/charts/` (`wiki.py` is the polite fetcher). The
-     year pages are already cached in `charts/cache/`.
-2. **Art in the face-off and sort games:**
-   - posters and covers on Release Run, Box Office Blitz and Release Quest,
-     and in Time Machine;
-   - a placeholder tile where no art exists, so puzzles don't change.
-3. **Pattern Pulse:** typed answers with a keypad instead of four choices,
-   from 2026-12-10 only, because it's today's star game.
-4. **Retire Odd Orbit** from the daily stack (add `until` to `inPlay`) and
-   keep it in Unlimited.
-5. **New games:**
-   - **"Sorted"** (Mind): 16 words, four hidden groups.
-     - Word bank: hand-written categories with levels 1–4 and domain tags.
-     - Uniqueness: a checker counts valid partitions, and only puzzles with
-       exactly one are used.
-     - Mistakes: 4 allowed, with a "one away" message.
-     - Colours: gold, teal, orange and purple, so it doesn't copy another
-       game's look.
-   - **"Theme Hunt"** (Words): a themed letter grid. Words are snaked through
-     a Hamiltonian path and cut to the words' lengths. Trace the words; hints
-     cost points.
-   - **"Sum Thing"** (Numbers): find the hidden 8-character equation in 6
-     tries, with right, misplaced and absent feedback and an on-screen keypad.
-   - **"Album Run"** (Music): sort five albums by year, with covers.
-6. **Trophies and achievements** on the Stats page.
-7. **Then:**
-   - update README, privacy and the game count;
-   - bump the cache to `v13`;
-   - add new files to `publish.py`;
-   - run every test, publish, and check the live site.
+1. **Trophies and achievements** on the Stats page, worked out from saved
+   state (no new storage needed): first stack, full stack, perfect scores,
+   streaks, star-game 100s, Journey Legendary answers, a full Footy Grid,
+   trying every game in Unlimited.
+2. **Custom domain** (owner to buy one), then AdSense.
+3. **More chart data** (see "Frozen order" in §3 before touching it).
+4. Review each older game's content pools for freshness as they run low.
 
 Update this section when items are done.

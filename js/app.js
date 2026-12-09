@@ -47,6 +47,8 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } c
 sound.enabled = state.prefs.sound !== false;
 
 const today = () => dateKey();
+// a game counts as new from when it's added until two weeks after it joins the daily stack
+const isNew = g => g.since && dayNumber(today()) < dayNumber(g.since) + 14;
 const lineup = day => lineupFor(day, dayNumber(day));
 const played = (day, gid) => state.days[day]?.games?.[gid];
 const dayTotal = day => { const { games, star } = lineup(day); return games.reduce((s, g) => s + (played(day, g)?.s ?? 0) * (g === star ? 2 : 1), 0); };
@@ -502,7 +504,7 @@ function renderUnlimited() {
     <a class="card trip-card" href="#trip"><span class="trip-ico" aria-hidden="true">🗺️</span><span><strong>Random road trip</strong><small>A Journey through a surprise country: 5 questions, one map.${trips.plays ? ` Best ${trips.best}% · ${trips.plays} trip${trips.plays === 1 ? "" : "s"}` : ""}</small></span><b aria-hidden="true">→</b></a>
     <a class="card trip-card fg-kick-card" href="#kickabout"><span class="trip-ico" aria-hidden="true">⚽</span><span><strong>Random footy grid</strong><small>Nine squares, any grid from the archive of thousands.${kicks.plays ? ` Best ${kicks.best} pts · ${kicks.plays} grid${kicks.plays === 1 ? "" : "s"}` : ""}</small></span><b aria-hidden="true">→</b></a>
     ${CATEGORIES.map(c => `<section class="cat-row" style="--c:${c.color}"><h2><span class="block-ico">${ICON[c.id]}</span>${esc(c.name)}</h2>
-      <div class="mini-grid">${ALL_GAMES.filter(g => g.cat === c.id).map(g => { const p = state.practice[g.id]; return `<button class="mini" type="button" data-practice="${g.id}"><strong>${esc(g.title)}</strong><small>${esc(g.tagline)}</small>${p ? `<span class="best">Best ${p.best} · ${p.plays} play${p.plays === 1 ? "" : "s"}</span>` : ""}</button>`; }).join("")}</div></section>`).join("")}`;
+      <div class="mini-grid">${ALL_GAMES.filter(g => g.cat === c.id).map(g => { const p = state.practice[g.id]; return `<button class="mini" type="button" data-practice="${g.id}"><strong>${esc(g.title)}${isNew(g) ? ` <span class="new-tag">New</span>` : ""}</strong><small>${esc(g.tagline)}</small>${p ? `<span class="best">Best ${p.best} · ${p.plays} play${p.plays === 1 ? "" : "s"}</span>` : ""}</button>`; }).join("")}</div></section>`).join("")}`;
 }
 function renderArchive() {
   const t = today();

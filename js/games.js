@@ -1,10 +1,12 @@
-// The game library: 36 games built on 17 engines. Each game's build() turns a
+// The game library: 42 games built on 21 engines. Each game's build() turns a
 // seeded random generator into one puzzle, so a date always gives the same
 // puzzle to every player while the next day is completely different.
-import { $, $$, esc, rng, int, pick, shuffle, sample, judge, suggestions, speedPoints, timer, sfx, clamp, dayNumber } from "./util.js";
+import { $, $$, esc, rng, int, pick, shuffle, sample, judge, suggestions, speedPoints, timer, sfx, clamp, dayNumber, norm } from "./util.js";
 import * as D from "./data.js";
 import { POSTERS, ALBUMS, LANDMARKS, COVERS } from "./art.js";
 import { BORDERS, PLACES } from "./world.js";
+import { GROUPS, ALSO, THEMES } from "./wordbank.js";
+import { CHART_COUNTS } from "./charts-index.js";
 
 export const CATEGORIES = [
   { id: "world", name: "World", color: "#18c29c" },
@@ -25,6 +27,21 @@ const fmtPop = v => v >= 1000 ? `${(v / 1000).toFixed(2)}bn` : v >= 10 ? `${Math
 const fmtArea = v => v >= 1000 ? `${(v / 1000).toFixed(2)}m km²` : v >= 1 ? `${Math.round(v)}k km²` : v >= 0.01 ? `${Math.round(v * 1000)} km²` : `${+(v * 1000).toFixed(2)} km²`;
 const fmtLat = v => `${Math.abs(v)}°${v >= 0 ? "N" : "S"}`;
 const fmtGross = v => v >= 1000 ? `$${(v / 1000).toFixed(2)}bn` : `$${Math.round(v)}m`;
+
+// ---------- artwork for face-off, sort and year cards ----------
+// Only exact title + year matches, so a remake never shows the original's poster.
+const artKey = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s*\(\d{4}\)$/, "").replace(/[^a-z0-9]/g, "");
+const POSTER_FOR = new Map(POSTERS.map(p => [`${artKey(p.title)}|${p.year}`, p.image]));
+const COVER_FOR = new Map(COVERS.map(c => [artKey(c.answer), c.image]));
+const ALBUM_FOR = new Map(ALBUMS.map(a => [`${artKey(a.title)}|${artKey(a.artist)}`, a.image]));
+// smaller copies where the image host offers them (Apple, TMDB, IGDB, Wikimedia Commons)
+export function thumb(url) {
+  return (url || "").replace(/\/600x600bb\./, "/240x240bb.").replace("/t/p/w500/", "/t/p/w185/").replace("/t_cover_big/", "/t_cover_small_2x/")
+    .replace(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/commons\/)(\w\/\w\w\/)([^/]+)$/, (m, root, dir, file) => `${root}thumb/${dir}${file}/240px-${file}`);
+}
+const posterOf = f => thumb(POSTER_FOR.get(`${artKey(f.title)}|${f.year}`));
+const coverOf = g => thumb(COVER_FOR.get(artKey(g.title)));
+const albumArt = a => thumb(a.image);
 
 // ---------- the deck: nothing repeats until a pool has been used up ----------
 // Each game deals its items from a shuffled deck of the whole pool, picking up
@@ -98,7 +115,7 @@ const ratioBand = (lo, mid, hi) => (x, y, band) => {
 };
 
 // New games join the daily stack from this date, so stacks already played stay the same.
-const NEW_GAMES_FROM = "2026-12-07", NEXT_GAMES_FROM = "2026-12-08";
+const NEW_GAMES_FROM = "2026-12-07", NEXT_GAMES_FROM = "2026-12-08", MORE_GAMES_FROM = "2026-12-10";
 const GAMES = [
   // ---------------- World ----------------
   { id: "globe-duel", title: "Globe Duel", cat: "world", engine: "duel", tagline: "Bigger, busier or further north?",
@@ -182,19 +199,19 @@ const GAMES = [
     } },
 
   // ---------------- Film ----------------
-  { id: "box-office-bet", title: "Box Office Bet", cat: "film", engine: "duel", tagline: "Which film made more?",
+  { id: "box-office-bet", title: "Box Office Bet", cat: "film", engine: "duel", until: MORE_GAMES_FROM, tagline: "Which film made more?",
     how: "Six film face-offs. Pick the bigger worldwide box office. They get closer as you go.",
     build(r, deal) {
       const pool = D.FILMS.filter(f => f.gross);
       return { seconds: 10, rounds: duelRounds(r, pool, 6, f => f.gross, ratioBand(1.1, 1.35, 2), (a, b) => ({
         prompt: "Bigger worldwide box office?",
-        items: [a, b].map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross) }))
+        items: [a, b].map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross), art: "poster", img: posterOf(f) }))
       }), deal(pool, 24)) };
     } },
   { id: "release-run", title: "Release Run", cat: "film", engine: "sort", tagline: "Oldest film first",
     how: "Drag five films into release order, oldest at the top. Close counts: every correctly ordered pair scores.",
     build(r, deal) {
-      const items = spread(r, deal(D.FILMS, 8), D.FILMS, 5, f => f.year, yearsApart(0)).map(f => ({ label: f.title, value: f.year, display: String(f.year) }));
+      const items = spread(r, deal(D.FILMS, 8), D.FILMS, 5, f => f.year, yearsApart(0)).map(f => ({ label: f.title, value: f.year, display: String(f.year), art: "poster", img: posterOf(f) }));
       return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
     } },
   { id: "poster-peek", title: "Poster Peek", cat: "film", engine: "peek", tagline: "Guess the hidden poster",
@@ -209,12 +226,15 @@ const GAMES = [
     build(r, deal) {
       const pool = D.FILMS.filter(f => f.gross);
       const chosen = spread(r, deal(pool, 8), pool, 5, f => f.gross, (a, b) => Math.max(a, b) / Math.min(a, b) >= 1.06);
-      const items = chosen.map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross) }));
+      const items = chosen.map(f => ({ label: f.title, sub: String(f.year), value: f.gross, display: fmtGross(f.gross), art: "poster", img: posterOf(f) }));
       return { items: scrambledOrder(r, items, x => x.value, false), asc: false, prompt: "Biggest at the top", seconds: 60 };
     } },
+  { id: "box-office-chart", title: "Box Office Top 5", cat: "film", engine: "chart", since: MORE_GAMES_FROM, tagline: "Fill in a year's biggest films",
+    how: "One year's top five at the box office, titles hidden. Type any film you think made it. Each is worth 18 points and hints cost a few. Ten misses and it's over; misses you save add a bonus.",
+    build(r, deal) { const [i] = deal(CHART_DECK.film, 1); return { kind: "film", i }; } },
 
   // ---------------- Games ----------------
-  { id: "rating-battle", title: "Rating Battle", cat: "games", engine: "duel", tagline: "Which game did critics prefer?",
+  { id: "rating-battle", title: "Rating Battle", cat: "games", engine: "duel", until: MORE_GAMES_FROM, tagline: "Which game did critics prefer?",
     how: "Six video game face-offs. Pick the higher Metacritic score (best-known platform).",
     build(r, deal) {
       const pool = D.VIDEO_GAMES.filter(g => g.score);
@@ -222,12 +242,12 @@ const GAMES = [
         const gap = Math.abs(x - y);
         if (gap < 3) return false;
         return band === "easy" ? gap >= 8 : band === "medium" ? gap >= 4 : band === "hard" ? gap <= 5 : true;
-      }, (a, b) => ({ prompt: "Higher critic score?", items: [a, b].map(g => ({ label: g.title, sub: String(g.year), value: g.score, display: String(g.score) })) }), deal(pool, 24)) };
+      }, (a, b) => ({ prompt: "Higher critic score?", items: [a, b].map(g => ({ label: g.title, sub: String(g.year), value: g.score, display: String(g.score), art: "cover", img: coverOf(g) })) }), deal(pool, 24)) };
     } },
   { id: "release-quest", title: "Release Quest", cat: "games", engine: "sort", tagline: "Put gaming history in order",
     how: "Drag five video games into release order, oldest at the top.",
     build(r, deal) {
-      const items = spread(r, deal(D.VIDEO_GAMES, 8), D.VIDEO_GAMES, 5, g => g.year, yearsApart(0)).map(g => ({ label: g.title, value: g.year, display: String(g.year) }));
+      const items = spread(r, deal(D.VIDEO_GAMES, 8), D.VIDEO_GAMES, 5, g => g.year, yearsApart(0)).map(g => ({ label: g.title, value: g.year, display: String(g.year), art: "cover", img: coverOf(g) }));
       return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
     } },
   { id: "cover-peek", title: "Cover Peek", cat: "games", engine: "peek", tagline: "Guess the hidden game cover",
@@ -237,6 +257,9 @@ const GAMES = [
       const options = [...new Set([...D.VIDEO_GAMES.map(g => g.title), ...COVERS.map(g => g.answer)])];
       return { image: game.image, answer: game.answer, aliases: [], hint: game.hint, options, square: game.square, reveal: game.answer };
     } },
+  { id: "critics-chart", title: "Critics' Top 5", cat: "games", engine: "chart", since: MORE_GAMES_FROM, tagline: "A year's best-reviewed games",
+    how: "Five of one year's best-reviewed games, titles hidden: you see each one's score, platforms and publisher. Type any game you think made it. Each is worth 18 and hints cost a few. Ten misses and it's over.",
+    build(r, deal) { const [i] = deal(CHART_DECK.game, 1); return { kind: "game", i }; } },
 
   // ---------------- Music ----------------
   { id: "album-peek", title: "Album Peek", cat: "music", engine: "peek", tagline: "Name the hidden album",
@@ -251,6 +274,13 @@ const GAMES = [
   { id: "lyric-line", title: "Lyric Line", cat: "music", engine: "clues", tagline: "Songs from what they're about",
     how: "Four songs described in plain words. Name each one — the artist hint costs a few points.",
     build(r, deal) { return { title: "Name the song", ladder: false, rounds: deal(D.SONGS, 4).map(s => ({ prompt: s.prompt, answer: s.answer, hint: `By ${s.hint}` })), options: D.SONGS.map(s => s.answer) }; } },
+  { id: "album-run", title: "Album Run", cat: "music", engine: "sort", since: MORE_GAMES_FROM, tagline: "Five albums in release order",
+    how: "Drag five albums into release order, oldest at the top. Close counts: every correctly ordered pair scores.",
+    build(r, deal) {
+      const items = spread(r, deal(ALBUMS, 8), ALBUMS, 5, a => a.year, yearsApart(0))
+        .map(a => ({ label: a.title, sub: a.artist, value: a.year, display: String(a.year), art: "album", img: albumArt(a) }));
+      return { items: scrambledOrder(r, items, x => x.value, true), asc: true, prompt: "Oldest at the top", seconds: 60 };
+    } },
 
   // ---------------- Words ----------------
   { id: "anagram-sprint", title: "Anagram Sprint", cat: "words", engine: "anagram", tagline: "Unscramble five words",
@@ -275,6 +305,9 @@ const GAMES = [
   { id: "clue-drop", title: "Clue Drop", cat: "words", engine: "clues", tagline: "Riddles with falling clues",
     how: "Four riddles. Each extra clue makes it easier — and cheaper.",
     build(r, deal) { return { title: "What am I?", ladder: true, rounds: deal(D.CLUE_DROPS, 4) }; } },
+  { id: "theme-hunt", title: "Theme Hunt", cat: "words", engine: "hunt", since: MORE_GAMES_FROM, tagline: "Trace the hidden theme words",
+    how: "A clue, and a board of letters that is completely filled by words on one theme. Drag (or tap letter by letter, then tap the last one again) through touching letters, sideways, up, down or diagonally. Find them all to reveal the theme. Hints cost points.",
+    build(r, deal) { return huntPuzzle(r, deal); } },
   { id: "no-vowels", title: "No Vowels", cat: "words", engine: "vowels", since: NEW_GAMES_FROM, tagline: "Names with the vowels taken out",
     how: "Six names with every vowel taken out and the gaps moved about, so THL NKNG is The Lion King. Type the full name: quicker answers score more.",
     build(r, deal) {
@@ -332,9 +365,13 @@ const GAMES = [
   { id: "number-trail", title: "Number Trail", cat: "numbers", engine: "trail", since: NEXT_GAMES_FROM, tagline: "One line through every square",
     how: "Draw one line from 1 through every square on the board, reaching the numbers in order and finishing on the last one. Drag or tap; go back over the line to undo.",
     build(r) { const n = r() < 0.5 ? 6 : 7; return { ...trailPuzzle(r, n, n === 6 ? 7 : 9), seconds: 240 }; } },
+  { id: "sum-thing", title: "Sum Thing", cat: "numbers", engine: "equation", since: MORE_GAMES_FROM, tagline: "Crack the hidden sum",
+    how: "Find the hidden sum in six tries. Every guess must be a true eight-character sum like 12+35=47. Green: right symbol, right place. Yellow: in the sum, wrong place. Grey: not in it. × and ÷ go before + and −.",
+    build(r) { return sumPuzzle(r); } },
   { id: "pattern-pulse", title: "Pattern Pulse", cat: "numbers", engine: "quiz", tagline: "What comes next?",
-    how: "Four sequences. Spot the rule and pick the next term. Faster answers score more.",
-    build(r) { return { rounds: shuffle(r, PATTERN_MAKERS).slice(0, 4).map(make => make(r)) }; } },
+    how: "Four sequences. Spot the rule and type the next term on the keypad. Faster answers score more.",
+    // typed answers from 10 December; earlier dates keep the four choices they were played with
+    build(r, deal, ctx) { return { typed: !ctx?.day || ctx.day >= MORE_GAMES_FROM, rounds: shuffle(r, PATTERN_MAKERS).slice(0, 4).map(make => make(r)) }; } },
 
   // ---------------- Mind ----------------
   { id: "colour-clash", title: "Colour Clash", cat: "mind", engine: "sprint", tagline: "Don't read the word",
@@ -355,12 +392,15 @@ const GAMES = [
     build(r) {
       return { levels: [[4, 3], [4, 4], [5, 5], [5, 6], [5, 7]].map(([size, n]) => ({ size, cells: sample(r, [...Array(size * size).keys()], n) })) };
     } },
-  { id: "odd-orbit", title: "Odd Orbit", cat: "mind", engine: "quiz", tagline: "Spot the one that doesn't belong",
+  { id: "odd-orbit", title: "Odd Orbit", cat: "mind", engine: "quiz", until: MORE_GAMES_FROM, tagline: "Spot the one that doesn't belong",
     how: "Four sets of four. Find the odd one out. Faster answers score more.",
     build(r, deal) { return { rounds: deal(D.ODD, 4).map(q => ({ ...q, choices: shuffle(r, q.choices) })) }; } },
   { id: "grid-lock", title: "Grid Lock", cat: "mind", engine: "sudoku", since: NEW_GAMES_FROM, tagline: "A quick 6×6 number puzzle",
     how: "Fill the grid so every row, column and 2×3 box holds 1 to 6 once each. Wrong numbers cost points; finishing inside two minutes scores best.",
     build(r) { return { ...sudoku6(r, 12), seconds: 360 }; } },
+  { id: "sorted", title: "Sorted", cat: "mind", engine: "groups", since: MORE_GAMES_FROM, tagline: "Sixteen tiles, four secret groups",
+    how: "Sort sixteen tiles into four groups of four. Pick four and submit. Watch out for tiles that seem to fit more than one group. Four mistakes and it's over; fewer mistakes, more points.",
+    build(r, deal) { return sortedPuzzle(r, deal); } },
   { id: "crowns", title: "Crowns", cat: "mind", engine: "crowns", since: NEXT_GAMES_FROM, tagline: "One crown per row, column and colour",
     how: "Place a crown in every row, every column and every colour patch. Crowns can't touch, not even corner to corner. Tap once for ✕, twice for a crown. Solve inside a minute for full points.",
     build(r) { return { ...crownsPuzzle(r, r() < 0.65 ? 7 : 8), seconds: 300 }; } },
@@ -381,9 +421,9 @@ const GAMES = [
       const [book] = deal(D.BOOKS.filter(b => b.year >= 1900), 1, { slot: "book" });
       const [event] = deal(D.EVENTS.filter(e => e.year >= 1900), 1, { slot: "event" });
       return { rounds: shuffle(r, [
-        { kind: "Film", label: film.title, year: film.year, min: 1960, max: 2025 },
-        { kind: "Video game", label: game.title, year: game.year, min: 1970, max: 2025 },
-        { kind: "Album", label: `${album.title} — ${album.artist}`, year: album.year, min: 1960, max: 2025 },
+        { kind: "Film", label: film.title, year: film.year, min: 1960, max: 2025, art: "poster", img: posterOf(film) },
+        { kind: "Video game", label: game.title, year: game.year, min: 1970, max: 2025, art: "cover", img: coverOf(game) },
+        { kind: "Album", label: `${album.title} — ${album.artist}`, year: album.year, min: 1960, max: 2025, art: "album", img: albumArt(album) },
         { kind: "Book", label: `${book.title} — ${book.author}`, year: book.year, min: 1900, max: 2025 },
         { kind: "History", label: event.text, year: event.year, min: 1900, max: 2025 }
       ]) };
@@ -603,6 +643,190 @@ function trailPuzzle(r, n, keep) {
   throw new Error("no trail puzzle");
 }
 
+// ---------- Sorted: sixteen tiles, four hidden groups, exactly one answer ----------
+const SORT_GROUPS = GROUPS.map(([name, level, dom, words, o = {}], id) => ({
+  id, name, level, dom, words: words.split("|"), also: new Set((ALSO[name] || "").split("|").filter(Boolean)),
+  hide: o.hide ? o.hide.split("|") : null, pal: Boolean(o.pal), ana: Boolean(o.ana)
+}));
+const lettersOf = w => w.replace(/[^A-Z]/g, "");
+const anaKey = w => [...lettersOf(w)].sort().join("");
+// does tile w fit group g? (its list, dictionary compounds, or the group's rule)
+function groupFits(g, w) {
+  if (g.words.includes(w) || g.also.has(w)) return true;
+  const L = lettersOf(w);
+  if (g.hide) return g.hide.some(h => L.includes(h) && L !== h);
+  if (g.pal) return L.length >= 3 && L === [...L].reverse().join("");
+  if (g.ana) return anaKey(w) === anaKey(g.words[0]);
+  return false;
+}
+// how many ways the tiles split into the groups, four each (stops at 2)
+function groupSplits(groups, tiles) {
+  const cand = groups.map(g => tiles.map((w, i) => groupFits(g, w) ? i : -1).filter(i => i >= 0));
+  const used = new Array(tiles.length).fill(false);
+  let count = 0;
+  const go = gi => {
+    if (gi === groups.length) return ++count > 1;
+    const opts = cand[gi].filter(i => !used[i]), k = opts.length;
+    for (let a = 0; a < k; a++) for (let b = a + 1; b < k; b++) for (let c = b + 1; c < k; c++) for (let d = c + 1; d < k; d++) {
+      const four = [opts[a], opts[b], opts[c], opts[d]];
+      four.forEach(i => { used[i] = true; });
+      const stop = go(gi + 1);
+      four.forEach(i => { used[i] = false; });
+      if (stop) return true;
+    }
+    return false;
+  };
+  go(0);
+  return count;
+}
+const ANAGRAM_SETS = SORT_GROUPS.filter(g => g.ana);
+// one group per level (easiest to trickiest), never two from the same domain; the anagram
+// sets count as a single entry so they don't crowd out the other level-4 groups
+const SORT_DECKS = [1, 2, 3, 4].map(l => SORT_GROUPS.filter(g => g.level === l && !g.ana).concat(l === 4 ? [{ anagrams: true }] : []));
+function sortedPuzzle(r, deal) {
+  const fresh = SORT_DECKS.map((deck, k) => deal(deck, 6, { slot: `L${k + 1}`, stride: 3 }));
+  // freshest groups first; ties broken by a random number drawn up front (never r() inside a
+  // sort comparator: browsers compare in different orders, so each would get a different puzzle)
+  const keyed = [];
+  for (let a = 0; a < 6; a++) for (let b = 0; b < 6; b++) for (let c = 0; c < 6; c++) for (let d = 0; d < 6; d++) keyed.push([a + b + c + d, r(), [a, b, c, d]]);
+  const combos = keyed.sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(x => x[2]);
+  const tryGroups = groups => {
+    if (new Set(groups.map(g => g.dom)).size < 4) return null;
+    for (let t = 0; t < 12; t++) {
+      const chosen = groups.map(g => sample(r, g.words, 4)), tiles = chosen.flat();
+      if (new Set(tiles).size !== 16 || groupSplits(groups, tiles) !== 1) continue;
+      return { groups: groups.map((g, k) => ({ name: g.name, level: g.level, words: chosen[k] })), tiles: shuffle(r, tiles) };
+    }
+    return null;
+  };
+  for (const combo of combos) {
+    const groups = combo.map((i, k) => fresh[k][i].anagrams ? pick(r, ANAGRAM_SETS) : fresh[k][i]);
+    const found = tryGroups(groups);
+    if (found) return found;
+  }
+  for (let t = 0; t < 2000; t++) {
+    const found = tryGroups(SORT_DECKS.map(deck => { const g = pick(r, deck); return g.anagrams ? pick(r, ANAGRAM_SETS) : g; }));
+    if (found) return found;
+  }
+  throw new Error("no sorted puzzle");
+}
+
+// ---------- Sum Thing: a hidden eight-character sum ----------
+// Numbers have no leading zeros, results are whole numbers of 0 or more, and × and ÷
+// come before + and − as usual. Guesses must be true sums too.
+function evalSum(lhs) {
+  const parts = lhs.match(/\d+|[+\-*/]/g);
+  if (!parts || parts.join("") !== lhs || parts.length % 2 === 0) return null;
+  const nums = [], ops = [];
+  for (let i = 0; i < parts.length; i++) {
+    const t = parts[i];
+    if (i % 2 === 0) { if (!/^\d+$/.test(t) || (t.length > 1 && t[0] === "0")) return null; nums.push(Number(t)); }
+    else { if (!/^[+\-*/]$/.test(t)) return null; ops.push(t); }
+  }
+  // × and ÷ first
+  const n2 = [nums[0]], o2 = [];
+  for (let i = 0; i < ops.length; i++) {
+    if (ops[i] === "*") n2[n2.length - 1] *= nums[i + 1];
+    else if (ops[i] === "/") { if (nums[i + 1] === 0) return null; n2[n2.length - 1] /= nums[i + 1]; }
+    else { o2.push(ops[i]); n2.push(nums[i + 1]); }
+  }
+  let v = n2[0];
+  for (let i = 0; i < o2.length; i++) v = o2[i] === "+" ? v + n2[i + 1] : v - n2[i + 1];
+  return Math.abs(v - Math.round(v)) < 1e-9 ? Math.round(v) : v;
+}
+function sumValid(text) {
+  if (text.length !== 8 || (text.match(/=/g) || []).length !== 1) return false;
+  const [lhs, rhs] = text.split("=");
+  if (!/^\d+$/.test(rhs) || (rhs.length > 1 && rhs[0] === "0") || !/[+\-*/]/.test(lhs)) return false;
+  return evalSum(lhs) === Number(rhs);
+}
+function sumPuzzle(r) {
+  const num = digits => digits === 1 ? int(r, 1, 9) : int(r, 10 ** (digits - 1), 10 ** digits - 1);
+  for (let tries = 0; tries < 20000; tries++) {
+    const terms = r() < 0.55 ? 2 : 3;
+    const ops = Array.from({ length: terms - 1 }, () => pick(r, ["+", "+", "-", "-", "*", "*", "/"]));
+    const nums = Array.from({ length: terms }, () => num(terms === 2 ? int(r, 1, 2) : 1 + (r() < 0.2 ? 1 : 0)));
+    let lhs = String(nums[0]); ops.forEach((o, k) => { lhs += o + nums[k + 1]; });
+    const v = evalSum(lhs);
+    if (v === null || !Number.isInteger(v) || v < 0) continue;
+    const text = `${lhs}=${v}`;
+    if (text.length !== 8 || /[*/]1(?!\d)|(?<!\d)1[*]/.test(lhs)) continue; // × 1 and ÷ 1 make dull sums
+    if (/(?<!\d)0(?!\d)/.test(text.split("=")[0])) continue;
+    return { answer: text };
+  }
+  return { answer: "12+35=47" };
+}
+
+// ---------- Theme Hunt: theme words snaked through a 6 × 8 board, filling every square ----------
+const HUNT_THEMES = THEMES.map(([name, clue, words]) => ({ name, clue, words: words.split("|") }));
+const HUNT_COLS = 6, HUNT_ROWS = 8;
+const kingNbrs = (k, cols, rows) => {
+  const x = k % cols, y = (k - x) / cols, out = [];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const nx = x + dx, ny = y + dy;
+    if ((dx || dy) && nx >= 0 && ny >= 0 && nx < cols && ny < rows) out.push(ny * cols + nx);
+  }
+  return out;
+};
+// one path through every square, stepping in any of 8 directions, never crossing itself
+function kingPath(r, cols, rows) {
+  const N = cols * rows;
+  for (let attempt = 0; attempt < 400; attempt++) {
+    const seen = new Uint8Array(N), path = [Math.floor(r() * N)], diag = new Set();
+    seen[path[0]] = 1;
+    const key = (a, b) => `${Math.min(a, b)}-${Math.max(a, b)}`;
+    const isDiag = (a, b) => a % cols !== b % cols && Math.floor(a / cols) !== Math.floor(b / cols);
+    const crosses = (a, b) => isDiag(a, b) && diag.has(key(Math.floor(a / cols) * cols + b % cols, Math.floor(b / cols) * cols + a % cols));
+    while (path.length < N) {
+      const here = path.at(-1), deg = k => kingNbrs(k, cols, rows).filter(j => !seen[j]).length;
+      const opts = shuffle(r, kingNbrs(here, cols, rows).filter(k => !seen[k] && !crosses(here, k))).sort((a, b) => deg(a) - deg(b));
+      if (!opts.length) break;
+      const next = opts[0];
+      if (isDiag(here, next)) diag.add(key(here, next));
+      seen[next] = 1; path.push(next);
+    }
+    if (path.length === N) return path;
+  }
+  return null;
+}
+// theme words whose lengths add up to the board; none inside another (STAR and STARFISH)
+function huntWords(r, words, total) {
+  const ws = shuffle(r, words.filter(w => w.length >= 4 && w.length <= 10)), out = [];
+  const clash = w => out.some(o => o.includes(w) || w.includes(o));
+  const go = (i, left) => {
+    if (left === 0) return out.length >= 6;
+    if (i >= ws.length || out.length >= 9 || left < 4) return false;
+    if (ws[i].length <= left && !clash(ws[i])) { out.push(ws[i]); if (go(i + 1, left - ws[i].length)) return true; out.pop(); }
+    return go(i + 1, left);
+  };
+  return go(0, total) ? out : null;
+}
+function huntPuzzle(r, deal) {
+  const [theme] = deal(HUNT_THEMES, 1);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const words = huntWords(r, theme.words, HUNT_COLS * HUNT_ROWS), path = kingPath(r, HUNT_COLS, HUNT_ROWS);
+    if (!words || !path) continue;
+    const grid = Array(path.length).fill(""), list = [];
+    let at = 0;
+    for (const w of words) {
+      const cells = path.slice(at, at + w.length);
+      cells.forEach((k, i) => { grid[k] = w[i]; });
+      list.push({ w, cells }); at += w.length;
+    }
+    return { name: theme.name, clue: theme.clue, cols: HUNT_COLS, rows: HUNT_ROWS, grid: grid.join(""), words: list, seconds: 480 };
+  }
+  throw new Error("no theme hunt puzzle");
+}
+
+// ---------- Box Office Top 5 and Critics' Top 5: a year's chart, titles hidden ----------
+// data/charts.json is built from Wikipedia by WebTools/charts and fetched when one of these
+// games opens. Its order and size set which chart each day gets: changing it changes past days.
+const CHART_DECK = { film: [...Array(CHART_COUNTS.film).keys()], game: [...Array(CHART_COUNTS.game).keys()] };
+let chartsLoading = null;
+const loadCharts = () => chartsLoading ||= fetch(new URL("../data/charts.json", import.meta.url))
+  .then(res => { if (!res.ok) throw new Error(`charts ${res.status}`); return res.json(); })
+  .catch(err => { chartsLoading = null; throw err; });
+
 // ---------- No Vowels ----------
 const plain = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
 const VOWEL_SOURCES = [
@@ -668,6 +892,19 @@ const PATTERN_MAKERS = [
 ];
 
 // =================== engines ===================
+// art: "poster" (2:3), "cover" (3:4) or "album" (square); a lettered tile stands in when there's no picture
+const ART_PH = { poster: "🎬", cover: "🎮", album: "♪" };
+const artTag = (it, cls) => !it.art ? (it.img ? `<img src="${esc(it.img)}" alt="" draggable="false">` : "")
+  : it.img ? `<img class="${cls} art-${it.art}" src="${esc(it.img)}" alt="" draggable="false" data-ph="${ART_PH[it.art]}">`
+  : `<span class="${cls} art-${it.art} art-ph" aria-hidden="true">${ART_PH[it.art]}</span>`;
+// a picture that fails to load turns into the same stand-in tile
+if (typeof document !== "undefined") document.addEventListener("error", e => {
+  const im = e.target;
+  if (!(im instanceof HTMLImageElement) || !im.dataset.ph) return;
+  const ph = document.createElement("span");
+  ph.className = `${im.className} art-ph`; ph.textContent = im.dataset.ph; ph.setAttribute("aria-hidden", "true");
+  im.replaceWith(ph);
+}, true);
 const hud = stats => `<div class="hud">${stats.map(([label, value, key]) => `<div><b data-hud="${key}">${value}</b><span>${label}</span></div>`).join("")}</div>`;
 const CLOCK = `<div class="clock" aria-hidden="true"><i></i><span></span></div>`;
 function ticker(host) {
@@ -722,10 +959,11 @@ export const ENGINES = {
       const round = p.rounds[i];
       host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
         <div class="duel"><h3 class="ask">${esc(round.prompt)}</h3><div class="duel-row">${round.items.map((it, k) => `
-          <button class="duel-card" type="button" data-k="${k}"><span class="key-hint">${k ? "→" : "←"}</span>${it.img ? `<img src="${esc(it.img)}" alt="" draggable="false">` : ""}
+          <button class="duel-card" type="button" data-k="${k}"><span class="key-hint">${k ? "→" : "←"}</span>${artTag(it, "duel-art")}
           <strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}<span class="duel-val">?</span></button>${k === 0 ? `<span class="vs">VS</span>` : ""}`).join("")}
         </div></div>`;
       busy = false;
+      for (const it of p.rounds[i + 1]?.items || []) if (it.img) { const im = new Image(); im.src = it.img; }
       clock = timer(limit, { onTick: ticker(host), onEnd: () => choose(-1) });
       $$(".duel-card", host).forEach(b => b.addEventListener("click", () => choose(+b.dataset.k)));
     };
@@ -799,10 +1037,10 @@ export const ENGINES = {
     const sorted = [...p.items].sort((a, b) => p.asc ? a.value - b.value : b.value - a.value);
     api.answers = () => sorted.map(x => `${x.label} — ${x.display}`);
     host.innerHTML = `${hud([["Items", items.length, "n"], ["Goal", p.asc ? "Oldest on top" : "Biggest on top", "o"]])}${CLOCK}
-      <div class="sorter"><h3 class="ask">${esc(p.prompt)}</h3><ol class="sort-list"></ol><button class="btn primary wide" type="button" data-lock>Lock in order</button></div>`;
+      <div class="sorter"><h3 class="ask">${esc(p.prompt)}</h3><ol class="sort-list ${p.items.some(x => x.art) ? `has-art art-${p.items[0].art}` : ""}"></ol><button class="btn primary wide" type="button" data-lock>Lock in order</button></div>`;
     const list = $(".sort-list", host);
     const draw = () => {
-      list.innerHTML = items.map((it, k) => `<li class="sort-item" data-k="${k}"><span class="grip" aria-hidden="true">⋮⋮</span><span class="sort-text"><strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span>
+      list.innerHTML = items.map((it, k) => `<li class="sort-item" data-k="${k}"><span class="grip" aria-hidden="true">⋮⋮</span>${artTag(it, "sort-art")}<span class="sort-text"><strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span>
         <span class="sort-moves"><button type="button" data-up="${k}" aria-label="Move ${esc(it.label)} up" ${k === 0 ? "disabled" : ""}>↑</button><button type="button" data-down="${k}" aria-label="Move ${esc(it.label)} down" ${k === items.length - 1 ? "disabled" : ""}>↓</button></span></li>`).join("");
       $$("[data-up]", list).forEach(b => b.addEventListener("click", () => move(+b.dataset.up, -1)));
       $$("[data-down]", list).forEach(b => b.addEventListener("click", () => move(+b.dataset.down, 1)));
@@ -839,7 +1077,7 @@ export const ENGINES = {
       let good = 0, pairs = 0;
       for (let a = 0; a < items.length; a++) for (let b = a + 1; b < items.length; b++) { pairs++; if (p.asc ? items[a].value < items[b].value : items[a].value > items[b].value) good++; }
       const score = 100 * good / pairs;
-      list.innerHTML = items.map((it, k) => `<li class="sort-item ${it === sorted[k] ? "right" : "wrong"}"><span class="grip">${it === sorted[k] ? "✓" : "✗"}</span><span class="sort-text"><strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span><b class="sort-val">${esc(it.display)}</b></li>`).join("");
+      list.innerHTML = items.map((it, k) => `<li class="sort-item ${it === sorted[k] ? "right" : "wrong"}"><span class="grip">${it === sorted[k] ? "✓" : "✗"}</span>${artTag(it, "sort-art")}<span class="sort-text"><strong>${esc(it.label)}</strong>${it.sub ? `<small>${esc(it.sub)}</small>` : ""}</span><b class="sort-val">${esc(it.display)}</b></li>`).join("");
       $("[data-lock]", host).remove();
       api.feedback(score >= 60, score === 100 ? "Perfect!" : `${good}/${pairs} pairs`);
       api.later(() => api.finish(score, sorted.map((x, k) => `${k + 1}. ${x.label} — ${x.display}`)), 1700);
@@ -944,7 +1182,7 @@ export const ENGINES = {
       if (i >= p.rounds.length) return api.finish(total, lines);
       const it = p.rounds[i]; let value = Math.round((it.min + it.max) / 2); busy = false;
       host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
-        <div class="year-card"><span class="kind">${esc(it.kind)}</span><h3>${esc(it.label)}</h3>
+        <div class="year-card"><span class="kind">${esc(it.kind)}</span>${it.art ? artTag(it, "year-art") : ""}<h3>${esc(it.label)}</h3>
         <output class="year-out">${value}</output><input class="year-range" type="range" min="${it.min}" max="${it.max}" value="${value}" aria-label="Year">
         <div class="year-scale"><span>${it.min}</span><span>${it.max}</span></div>
         <div class="row center"><button class="btn" type="button" data-d="-10">−10</button><button class="btn" type="button" data-d="-1">−1</button><button class="btn" type="button" data-d="1">+1</button><button class="btn" type="button" data-d="10">+10</button></div>
@@ -1157,29 +1395,55 @@ export const ENGINES = {
   },
 
   quiz(host, p, api) {
-    let i = 0, total = 0, clock = null, busy = false; const lines = [];
-    const per = 100 / p.rounds.length, LIMIT = 15000;
+    // four choices, or (p.typed) an answer typed on a keypad, which can't be guessed
+    let i = 0, total = 0, clock = null, busy = false, typed = ""; const lines = [];
+    const per = 100 / p.rounds.length, LIMIT = p.typed ? 20000 : 15000;
     api.answers = () => p.rounds.map(x => `${x.prompt} ${x.sequence ? x.sequence.join(" ") : ""} → ${x.answer}`);
+    const isLetters = it => /^[A-Z]$/.test(it.answer);
+    const keysFor = it => isLetters(it) ? [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", "del", "ok"] : [..."123456789", "del", "0", "ok"];
+    const pad = it => keysFor(it).map(k => `<button type="button" class="pad-key ${k === "ok" ? "ok" : ""}" data-key="${k}" ${k === "del" ? `aria-label="Delete"` : ""}>${k === "del" ? "⌫" : k === "ok" ? "Go" : k}</button>`).join("");
     const draw = () => {
       if (i >= p.rounds.length) return api.finish(total, lines);
-      const it = p.rounds[i]; busy = false;
+      const it = p.rounds[i]; busy = false; typed = "";
       host.innerHTML = `${hud([["Round", `${i + 1}/${p.rounds.length}`, "round"], ["Points", Math.round(total), "pts"]])}${CLOCK}
         <div class="quiz"><h3 class="ask">${esc(it.prompt)}</h3>${it.sequence ? `<div class="sequence">${it.sequence.map(x => `<span class="${x === "?" ? "q" : ""}">${esc(x)}</span>`).join("")}</div>` : ""}
-        <div class="choices grid2">${it.choices.map((c, k) => `<button class="choice" type="button" data-c="${esc(c)}"><kbd>${k + 1}</kbd><span>${esc(c)}</span></button>`).join("")}</div><p class="explain" aria-live="polite"></p></div>`;
+        ${p.typed ? `<output class="typed-out" aria-live="polite" aria-label="Your answer"></output><div class="pad ${isLetters(it) ? "pad-letters" : "pad-digits"}">${pad(it)}</div>`
+          : `<div class="choices grid2">${it.choices.map((c, k) => `<button class="choice" type="button" data-c="${esc(c)}"><kbd>${k + 1}</kbd><span>${esc(c)}</span></button>`).join("")}</div>`}<p class="explain" aria-live="polite"></p></div>`;
       $$(".choice", host).forEach(b => b.addEventListener("click", () => choose(b.dataset.c, b)));
+      $$(".pad-key", host).forEach(b => b.addEventListener("click", () => press(b.dataset.key)));
       clock = timer(LIMIT, { onTick: ticker(host), onEnd: () => choose(null, null) });
+    };
+    const press = k => {
+      if (busy) return;
+      const it = p.rounds[i], out = $(".typed-out", host);
+      if (k === "ok") { if (typed) choose(isLetters(it) ? typed : String(Number(typed)), null); return; }
+      if (k === "del") typed = typed.slice(0, -1);
+      else if (isLetters(it)) { if (/^[A-Z]$/.test(k)) typed = k; }
+      else if (/^\d$/.test(k) && typed.length < 6) typed += k;
+      sfx("tap"); out.textContent = typed;
     };
     const choose = (value, button) => {
       if (busy) return; busy = true; clock.stop();
       const it = p.rounds[i], good = value === it.answer, pts = good ? speedPoints(per, clock.elapsed(), LIMIT) : 0; total += pts;
       $$(".choice", host).forEach(b => { b.disabled = true; if (b.dataset.c === it.answer) b.classList.add("good"); });
+      $$(".pad-key", host).forEach(b => { b.disabled = true; });
+      const out = $(".typed-out", host);
+      if (out) { out.textContent = value ?? "–"; out.classList.add(good ? "good" : "bad"); }
       if (!good && button) button.classList.add("bad");
-      $(".explain", host).textContent = `${good ? "Yes!" : value === null ? "Time's up." : "Not quite."} ${it.explanation}`;
+      $(".explain", host).textContent = `${good ? "Yes!" : value === null ? "Time's up." : "Not quite."} ${!good && p.typed ? `It was ${it.answer}. ` : ""}${it.explanation}`;
       sfx(good ? "good" : "bad"); api.feedback(good, good ? `+${Math.round(pts)}` : "Nope"); setHud(host, "pts", Math.round(total));
       lines.push(`${good ? "✓" : "✗"} ${it.answer} — ${it.explanation}`);
-      api.later(() => { i++; draw(); }, 1900);
+      api.later(() => { i++; draw(); }, p.typed && !good ? 2600 : 1900);
     };
-    api.onKey = e => { const n = Number(e.key); if (n >= 1 && n <= 4) { const b = $$(".choice", host)[n - 1]; if (b) choose(b.dataset.c, b); } };
+    api.onKey = e => {
+      if (e.metaKey || e.ctrlKey) return;
+      if (p.typed) {
+        const k = e.key === "Enter" ? "ok" : e.key === "Backspace" ? "del" : e.key.length === 1 ? e.key.toUpperCase() : "";
+        if (k) { e.preventDefault(); press(k); }
+        return;
+      }
+      const n = Number(e.key); if (n >= 1 && n <= 4) { const b = $$(".choice", host)[n - 1]; if (b) choose(b.dataset.c, b); }
+    };
     draw();
     return () => clock?.stop();
   },
@@ -1617,25 +1881,386 @@ export const ENGINES = {
     }, 250);
     paint();
     return () => clearInterval(clock);
+  },
+  equation(host, p, api) {
+    const N = 8, ROWS = 6, SHOW = { "*": "×", "/": "÷", "-": "−" }, show = c => SHOW[c] || c;
+    const answer = p.answer, rows = [], marks = [], keyState = {};
+    let cur = "", done = false;
+    api.answers = () => [answer.replace(/[*/-]/g, show)];
+    const grade = guess => {
+      const res = Array(N).fill("x"), left = {};
+      for (let i = 0; i < N; i++) { if (guess[i] === answer[i]) res[i] = "g"; else left[answer[i]] = (left[answer[i]] || 0) + 1; }
+      for (let i = 0; i < N; i++) if (res[i] !== "g" && left[guess[i]]) { res[i] = "y"; left[guess[i]]--; }
+      return res;
+    };
+    host.innerHTML = `${hud([["Tries left", ROWS, "left"], ["Length", "8", "len"]])}
+      <div class="eq"><p class="ask">Find the hidden sum</p><div class="eq-board" aria-live="polite"></div><p class="hint-line" hidden></p>
+      <div class="eq-keys">${["1234567890", "+-*/=", "⏎⌫"].map(row => `<div>${[...row].map(k => `<button type="button" class="eq-key ${k === "⏎" ? "wide enter" : k === "⌫" ? "wide" : ""}" data-k="${k}" ${k === "⌫" ? `aria-label="Delete"` : k === "⏎" ? `aria-label="Check"` : ""}>${k === "⏎" ? "Check" : show(k)}</button>`).join("")}</div>`).join("")}</div></div>`;
+    const board = $(".eq-board", host), msg = $(".hint-line", host);
+    const draw = () => {
+      let html = "";
+      for (let r = 0; r < ROWS; r++) {
+        const text = r < rows.length ? rows[r] : r === rows.length ? cur : "";
+        html += `<div class="eq-row ${r === rows.length && !done ? "now" : ""}">${Array.from({ length: N }, (_, i) => `<span class="eq-cell ${r < rows.length ? marks[r][i] : text[i] ? "typed" : ""}">${text[i] ? show(text[i]) : ""}</span>`).join("")}</div>`;
+      }
+      board.innerHTML = html;
+      $$(".eq-key", host).forEach(b => { const st = keyState[b.dataset.k]; b.classList.remove("g", "y", "x"); if (st) b.classList.add(st); });
+      setHud(host, "left", ROWS - rows.length);
+    };
+    const say = t => { msg.hidden = !t; msg.textContent = t || ""; };
+    const finish = win => {
+      done = true; draw();
+      const n = rows.length, best = Math.max(...marks.map(m => m.filter(x => x === "g").length));
+      const score = win ? [100, 100, 90, 78, 64, 50][n - 1] : Math.min(30, best * 4);
+      sfx(win ? "win" : "bad"); api.feedback(win, win ? `Solved in ${n}!` : `It was ${answer.replace(/[*/-]/g, show)}`, win);
+      const EMO = { g: "🟩", y: "🟨", x: "⬛" };
+      api.later(() => api.finish(score, [marks.map(m => m.map(x => EMO[x]).join("")).join("\n"), `The sum was ${answer.replace(/[*/-]/g, show)}`]), 1500);
+    };
+    const press = k => {
+      if (done) return;
+      if (k === "⌫") { cur = cur.slice(0, -1); say(""); return draw(); }
+      if (k === "⏎") {
+        if (cur.length < N) return say("Fill all eight squares first.");
+        if (!sumValid(cur)) { api.feedback(false, "That doesn't add up"); return say("Guesses have to be true sums, like 12+35=47."); }
+        const m = grade(cur); rows.push(cur); marks.push(m);
+        const RANK = { x: 1, y: 2, g: 3 };
+        [...cur].forEach((c, i) => { if (!keyState[c] || RANK[m[i]] > RANK[keyState[c]]) keyState[c] = m[i]; });
+        cur = ""; say("");
+        if (m.every(x => x === "g")) return finish(true);
+        if (rows.length >= ROWS) return finish(false);
+        sfx(m.includes("g") ? "good" : "tap"); return draw();
+      }
+      if (cur.length < N && /^[0-9+\-*/=]$/.test(k)) { cur += k; sfx("tap"); draw(); }
+    };
+    $$(".eq-key", host).forEach(b => b.addEventListener("click", () => press(b.dataset.k)));
+    api.onKey = e => {
+      if (e.metaKey || e.ctrlKey) return;
+      const k = e.key === "Enter" ? "⏎" : e.key === "Backspace" ? "⌫" : e.key === "x" || e.key === "X" ? "*" : e.key === "÷" ? "/" : e.key;
+      if (/^[0-9+\-*/=⏎⌫]$/.test(k)) { e.preventDefault(); press(k); }
+    };
+    draw();
+    return () => {};
+  },
+  hunt(host, p, api) {
+    // trace theme words through the letters; together they fill the whole board
+    const C = p.cols, R = p.rows, N = C * R, LIMIT = (p.seconds || 480) * 1000, HINT = 12;
+    const COLORS = ["#ffc400", "#18c29c", "#ff8a00", "#a66cff", "#2f9bff", "#ff5cc8", "#7ed957", "#ff4d6d", "#00b8d9"];
+    const found = new Map(), hinted = new Set(); // word index → colour index
+    const foundByPlayer = new Set(); // words the player found (the rest are shown at the end)
+    let sel = [], hints = 0, done = false, gesture = null;
+    const started = performance.now();
+    api.answers = () => [`Theme: ${p.name}`, ...p.words.map(w => w.w)];
+    const owner = new Map(); p.words.forEach((w, i) => w.cells.forEach(k => owner.set(k, i)));
+    const xy = k => [k % C + 0.5, Math.floor(k / C) + 0.5];
+    const adj = (a, b) => Math.abs(a % C - b % C) <= 1 && Math.abs(Math.floor(a / C) - Math.floor(b / C)) <= 1 && a !== b;
+    const isFound = k => found.has(owner.get(k));
+    host.innerHTML = `${hud([["Found", `0/${p.words.length}`, "found"], ["Hints", 0, "hints"], ["Time", "0:00", "time"]])}
+      <div class="hunt"><p class="hunt-clue">“${esc(p.clue)}”</p><p class="hunt-theme">Theme: <b>???</b></p>
+      <div class="hunt-board" style="--cols:${C};--rows:${R}" role="group" aria-label="Letter board">
+        <svg class="hunt-lines" viewBox="0 0 ${C} ${R}" preserveAspectRatio="none" aria-hidden="true"></svg>
+        ${[...p.grid].map((ch, k) => `<button type="button" class="hunt-cell" data-k="${k}">${ch}</button>`).join("")}</div>
+      <p class="hunt-word" aria-live="polite">&nbsp;</p>
+      <div class="row center"><button class="btn" type="button" data-hint>Hint −${HINT}</button></div></div>`;
+    const board = $(".hunt-board", host), svg = $(".hunt-lines", host), cells = $$(".hunt-cell", host), wordLine = $(".hunt-word", host);
+    const line = (ks, color, cls = "") => `<polyline class="${cls}" points="${ks.map(k => xy(k).join(",")).join(" ")}" style="stroke:${color}" vector-effect="non-scaling-stroke"/>`;
+    const paint = () => {
+      svg.innerHTML = [...found].map(([i, c]) => line(p.words[i].cells, COLORS[c % COLORS.length])).join("") + (sel.length > 1 ? line(sel, "var(--ink)", "sel") : "");
+      cells.forEach((b, k) => {
+        const i = owner.get(k), f = found.has(i);
+        b.classList.toggle("found", f); b.style.setProperty("--fc", f ? COLORS[found.get(i) % COLORS.length] : "");
+        b.classList.toggle("on", sel.includes(k)); b.classList.toggle("hint", !f && hinted.has(i));
+      });
+      wordLine.textContent = sel.length ? sel.map(k => p.grid[k]).join("") : " ";
+      setHud(host, "found", `${found.size}/${p.words.length}`); setHud(host, "hints", hints);
+    };
+    const finish = win => {
+      if (done) return; done = true; clearInterval(tick); sel = [];
+      p.words.forEach((w, i) => { if (!found.has(i)) found.set(i, found.size); });
+      paint(); $(".hunt-theme b", host).textContent = p.name; $("[data-hint]", host).disabled = true;
+      const secs = (performance.now() - started) / 1000;
+      const score = win ? clamp(Math.round(100 - HINT * hints - Math.max(0, secs - 150) / 3), 30, 100) : Math.max(0, Math.round(60 * foundByPlayer.size / p.words.length - HINT * hints));
+      sfx(win ? "win" : "bad"); api.feedback(win, win ? `Theme: ${p.name}` : "Time's up", win);
+      const t = Math.floor(secs);
+      api.later(() => api.finish(score, [`Theme: ${p.name}`, `${foundByPlayer.size}/${p.words.length} words in ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}${hints ? `, ${hints} hint${hints > 1 ? "s" : ""}` : ""}`, p.words.map(w => w.w).join(", ")]), 1500);
+    };
+    const submit = () => {
+      if (sel.length < 2) { sel = []; return paint(); }
+      const text = sel.map(k => p.grid[k]).join(""), set = [...sel].sort((a, b) => a - b).join(",");
+      const i = p.words.findIndex((w, j) => !found.has(j) && w.w === text && [...w.cells].sort((a, b) => a - b).join(",") === set);
+      sel = [];
+      if (i >= 0) {
+        found.set(i, found.size); foundByPlayer.add(i); sfx(found.size === p.words.length ? "combo" : "good"); api.feedback(true, text);
+        if (found.size === p.words.length) { paint(); return finish(true); }
+      } else if (p.words.some((w, j) => !found.has(j) && w.w === text)) { sfx("tap"); api.feedback(false, "Right word, wrong spot!"); }
+      else if (p.words.some((w, j) => found.has(j) && w.w === text)) api.feedback(false, "Already found");
+      else if (text.length >= 3) { sfx("bad"); api.feedback(false, "Not a theme word"); }
+      paint();
+    };
+    // the square under the finger, only near its middle so diagonal drags don't clip corners
+    const cellAt = (x, y, strict) => {
+      const b = board.getBoundingClientRect(), fx = (x - b.left) / b.width * C, fy = (y - b.top) / b.height * R;
+      const cx = Math.floor(fx), cy = Math.floor(fy);
+      if (cx < 0 || cy < 0 || cx >= C || cy >= R) return -1;
+      if (strict && Math.hypot(fx - cx - 0.5, fy - cy - 0.5) > 0.4) return -1;
+      return cy * C + cx;
+    };
+    board.addEventListener("pointerdown", e => {
+      if (done) return;
+      const k = cellAt(e.clientX, e.clientY, false); if (k < 0 || isFound(k)) return;
+      e.preventDefault(); board.setPointerCapture(e.pointerId);
+      gesture = { submit: false, moved: false };
+      const last = sel.at(-1);
+      if (k === last && sel.length >= 2) gesture.submit = true;
+      else if (sel.length >= 2 && k === sel.at(-2)) sel.pop();
+      else if (sel.length && adj(last, k) && !sel.includes(k)) sel.push(k);
+      else sel = [k];
+      sfx("tap"); paint();
+    });
+    board.addEventListener("pointermove", e => {
+      if (!gesture || done) return;
+      const k = cellAt(e.clientX, e.clientY, true);
+      if (k < 0 || k === sel.at(-1) || isFound(k)) return;
+      if (k === sel.at(-2)) sel.pop();
+      else if (sel.length && adj(sel.at(-1), k) && !sel.includes(k)) sel.push(k);
+      else return;
+      gesture.moved = true; paint();
+    });
+    const up = () => { if (!gesture) return; const g = gesture; gesture = null; if ((g.moved && sel.length >= 2) || g.submit) submit(); };
+    board.addEventListener("pointerup", up); board.addEventListener("pointercancel", () => { gesture = null; });
+    $("[data-hint]", host).addEventListener("click", () => {
+      if (done) return;
+      const i = p.words.findIndex((w, j) => !found.has(j) && !hinted.has(j));
+      if (i < 0) return;
+      hinted.add(i); hints++; sfx("tap"); api.feedback(false, `Hint −${HINT}`); paint();
+    });
+    api.onKey = e => { if (e.key === "Enter") submit(); if (e.key === "Escape") { sel = []; paint(); } };
+    const tick = setInterval(() => {
+      const ms = performance.now() - started, t = Math.floor(ms / 1000);
+      setHud(host, "time", `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`);
+      if (ms >= LIMIT) finish(false);
+    }, 250);
+    paint();
+    return () => clearInterval(tick);
+  },
+  groups(host, p, api) {
+    // pick four tiles that belong together; four mistakes and it's over
+    const LEVEL = ["", "#ffc400", "#18c29c", "#ff8a00", "#a66cff"], DOT = ["", "🟨", "🟩", "🟧", "🟪"], MAX_MISS = 4;
+    let tiles = [...p.tiles], picked = new Set(), solved = [], misses = 0, done = false;
+    const tries = new Set(), rows = [];
+    const groupOf = w => p.groups.find(g => g.words.includes(w));
+    api.answers = () => p.groups.map(g => `${g.name}: ${g.words.join(", ")}`);
+    const longest = w => Math.max(...w.split(" ").map(x => x.length));
+    const size = w => longest(w) > 9 ? "xs" : longest(w) > 7 ? "s" : "";
+    const bar = (g, cls = "") => `<div class="grp-bar ${cls}" style="--g:${LEVEL[g.level]}"><strong>${esc(g.name)}</strong><span>${g.words.map(esc).join(", ")}</span></div>`;
+    host.innerHTML = `${hud([["Groups", "0/4", "found"], ["Mistakes left", "●●●●", "miss"]])}
+      <div class="grp"><p class="ask">Find four groups of four</p><div class="grp-solved"></div><div class="grp-grid" role="group" aria-label="Tiles"></div>
+      <div class="row center grp-actions"><button class="btn" type="button" data-shuffle>Shuffle</button><button class="btn" type="button" data-clear>Deselect</button><button class="btn primary" type="button" data-go disabled>Submit</button></div></div>`;
+    const grid = $(".grp-grid", host), solvedBox = $(".grp-solved", host), goBtn = $("[data-go]", host);
+    const draw = () => {
+      grid.innerHTML = tiles.map(w => `<button type="button" class="grp-tile ${size(w)} ${picked.has(w) ? "on" : ""}" style="--n:${longest(w)}" data-w="${esc(w)}" aria-pressed="${picked.has(w)}">${esc(w)}</button>`).join("");
+      goBtn.disabled = picked.size !== 4 || done;
+      setHud(host, "found", `${solved.length}/4`); setHud(host, "miss", "●".repeat(MAX_MISS - misses) + "○".repeat(misses));
+    };
+    grid.addEventListener("click", e => {
+      const b = e.target.closest(".grp-tile"); if (!b || done) return;
+      const w = b.dataset.w;
+      if (picked.has(w)) picked.delete(w); else if (picked.size < 4) picked.add(w); else return;
+      sfx("tap"); b.classList.toggle("on", picked.has(w)); b.setAttribute("aria-pressed", picked.has(w));
+      goBtn.disabled = picked.size !== 4;
+    });
+    $("[data-shuffle]", host).addEventListener("click", () => { if (done) return; tiles = shuffle(Math.random, tiles); sfx("tap"); draw(); });
+    $("[data-clear]", host).addEventListener("click", () => { if (done) return; picked.clear(); draw(); });
+    const solvedFirst = new Set(); // groups the player found (not revealed at the end)
+    const solve = (g, revealed = false) => {
+      solved.push(g); tiles = tiles.filter(w => !g.words.includes(w));
+      solvedBox.insertAdjacentHTML("beforeend", bar(g, revealed ? "revealed" : "pop-in"));
+    };
+    const end = win => {
+      done = true; picked.clear();
+      for (const g of [...p.groups].sort((a, b) => a.level - b.level)) if (!solved.includes(g)) solve(g, true);
+      draw(); $(".grp-actions", host)?.remove();
+      const score = win ? [100, 88, 76, 64][misses] : 12 * solvedFirst.size;
+      sfx(win ? "win" : "bad"); api.feedback(win, win ? (misses ? "Sorted!" : "Perfect!") : "Out of mistakes");
+      api.later(() => api.finish(score, [rows.join("\n"), ...p.groups.map(g => `${DOT[g.level]} ${g.name}: ${g.words.join(", ")}`)]), 1600);
+    };
+    const submit = () => {
+      if (done || picked.size !== 4) return;
+      const four = [...picked], key = [...four].sort().join("|");
+      if (tries.has(key)) { api.feedback(false, "Already tried that"); return; }
+      tries.add(key);
+      rows.push(four.map(w => DOT[groupOf(w).level]).join(""));
+      const g = p.groups.find(x => four.every(w => x.words.includes(w)));
+      if (g) {
+        solvedFirst.add(g); picked.clear(); solve(g); sfx("good"); api.feedback(true, g.name);
+        if (solved.length === 4) return end(true);
+        return draw();
+      }
+      misses++;
+      const near = p.groups.some(x => four.filter(w => x.words.includes(w)).length === 3);
+      sfx("bad"); api.feedback(false, near ? "One away…" : "Not a group");
+      grid.classList.remove("shake"); void grid.offsetWidth; grid.classList.add("shake");
+      if (misses >= MAX_MISS) return end(false);
+      draw();
+    };
+    goBtn.addEventListener("click", submit);
+    api.onKey = e => { if (e.key === "Enter") submit(); };
+    draw();
+    return () => {};
+  },
+  chart(host, p, api) {
+    // a year's chart with the titles hidden: type titles to fill it; hints cost points; ten misses ends it
+    const FILM = p.kind === "film", MAX_MISS = 10, WORTH = 18;
+    const blanks = t => [...t].map((ch, i) => i === 0 ? ch.toUpperCase() : /[A-Za-z0-9]/.test(ch) ? "_" : ch).join("");
+    const list = v => (v || []).join(", ");
+    const HINTS = FILM ? [
+      ["genre", "Genre", 1, x => x.h.genre], ["month", "Released", 1, x => x.h.month],
+      ["dir", "Director", 3, x => list(x.h.dir)], ["lead", "Lead star", 3, x => x.h.cast?.[0]],
+      ["co", "Co-stars", 2, x => list(x.h.cast?.slice(1))], ["story", "Story", 4, x => x.h.story],
+      ["pic", "Poster", 4, x => x.img], ["abc", "Letters", 2, x => blanks(x.t)]
+    ] : [
+      ["genre", "Genre", 1, x => x.h.genre], ["month", "Released", 1, x => x.h.month],
+      ["series", "Series", 3, x => norm(x.h.series) === norm(x.t) ? "" : x.h.series],
+      ["dev", "Developer", 3, x => list(x.h.dev?.filter(d => d !== x.pub))], ["story", "Story", 4, x => x.h.story],
+      ["pic", "Cover", 4, x => x.img], ["abc", "Letters", 2, x => blanks(x.t)]
+    ];
+    const HINT = Object.fromEntries(HINTS.map(h => [h[0], h]));
+    let c = null, box = null, listEl = null, misses = 0, done = false, open = -1, alive = true, banking = false;
+    const found = [], used = [], tried = new Set(), wrong = [];
+    let known = new Set();
+    const rank = k => c.part * 5 + k + 1;
+    const worth = k => Math.max(2, WORTH - [...used[k]].reduce((sum, id) => sum + HINT[id][2], 0));
+    const count = () => found.filter(Boolean).length;
+    const got = () => found.reduce((sum, f, k) => sum + (f ? worth(k) : 0), 0);
+    const bonus = () => Math.round((MAX_MISS - misses) * count() / 5);
+    const fig = x => FILM ? fmtGross(x.g / 1e6) : String(x.s);
+    const facts = x => FILM ? `<b>${fig(x)}</b>${x.d ? `<span>${esc(x.d)}</span>` : ""}`
+      : `<b class="ch-score">${x.s}</b><span>${esc(x.p)}</span>${x.pub ? `<span>${esc(x.pub)}</span>` : ""}`;
+    api.answers = () => c ? c.rows.map((x, k) => `${rank(k)}. ${x.t} (${fig(x)})`) : [];
+
+    const rowHtml = k => {
+      const x = c.rows[k], show = found[k] || done, clues = HINTS.filter(h => used[k].has(h[0]) && h[0] !== "pic");
+      const art = `ch-art art-${FILM ? "poster" : "cover"}`;
+      const pic = (show || used[k].has("pic")) && x.img
+        ? `<img class="${art}${show ? "" : " blur"}" src="${esc(thumb(x.img))}" alt="" draggable="false" data-ph="${FILM ? "🎬" : "🎮"}">`
+        : `<span class="${art} art-ph" aria-hidden="true">${show ? (FILM ? "🎬" : "🎮") : "?"}</span>`;
+      const left = HINTS.filter(h => !used[k].has(h[0]) && h[3](x));
+      return `<li class="ch-row${found[k] ? " got" : done ? " missed" : ""}${open === k ? " open" : ""}" data-k="${k}">
+        <button class="ch-top" type="button"${show ? " disabled" : ""} aria-expanded="${open === k}" aria-label="${show ? "" : `Hints for number ${rank(k)}`}">
+          <span class="ch-rank">${rank(k)}</span>${pic}
+          <span class="ch-main"><strong class="ch-title">${show ? esc(x.t) : "? ? ?"}</strong><span class="ch-facts">${facts(x)}</span></span>
+          <span class="ch-pts">${found[k] ? `+${worth(k)}` : done ? "–" : worth(k)}</span></button>
+        ${clues.length ? `<dl class="ch-clues">${clues.map(h => `<div><dt>${h[1]}</dt><dd${h[0] === "abc" ? ` class="ch-abc"` : ""}>${esc(h[3](x))}</dd></div>`).join("")}</dl>` : ""}
+        ${open === k && !show ? `<div class="ch-hints">${left.map(h => `<button class="btn small" type="button" data-hint="${h[0]}">${h[1]} <i>−${h[2]}</i></button>`).join("") || `<span class="muted">No hints left</span>`}</div>` : ""}
+      </li>`;
+    };
+    const draw = () => {
+      listEl.innerHTML = c.rows.map((_, k) => rowHtml(k)).join("");
+      setHud(host, "found", `${count()}/5`); setHud(host, "miss", MAX_MISS - misses); setHud(host, "pts", got());
+      const w = $(".ch-wrong", host); if (w) w.innerHTML = wrong.map(t => `<span>${esc(t)}</span>`).join("");
+    };
+    const end = win => {
+      if (done) return; done = true; open = -1;
+      const score = Math.min(100, got() + bonus());
+      draw();
+      $(".answer", host)?.remove(); $(".ch-tip", host)?.remove();
+      $(".ch-actions", host).innerHTML = `<p class="ch-sum">${count()}/5 found · ${got()} + ${bonus()} bonus = <b>${score}</b></p><button class="btn primary" type="button" data-score>See your score</button>
+        <p class="credit"><a href="https://en.wikipedia.org/wiki/${c.y}_in_${FILM ? "film" : "video_games"}" target="_blank" rel="noopener">Chart from Wikipedia ↗</a> · CC BY-SA</p>`;
+      sfx(win ? "win" : count() ? "good" : "bad");
+      api.feedback(win, win ? (misses ? "Chart complete!" : "Perfect chart!") : misses >= MAX_MISS ? "Out of guesses" : `${count()}/5 banked`);
+      const dots = c.rows.map((_, k) => !found[k] ? "⬛" : used[k].size ? "🟨" : "🟩").join("");
+      const lines = [`${FILM ? "🎬" : "🎮"} ${c.y} ${dots} · ${MAX_MISS - misses} misses spare`,
+        ...c.rows.map((x, k) => `${found[k] ? "✓" : "✗"} ${rank(k)}. ${x.t} · ${fig(x)}`)];
+      const go = () => api.finish(score, lines);
+      $("[data-score]", host).addEventListener("click", go);
+      api.onKey = e => { if (e.key === "Enter") go(); };
+    };
+    const marks = t => norm(t).split(" ").filter(w => /^(\d+|[ivx]+)$/.test(w)).join(" "); // sequel numbers must match
+    const guess = text => {
+      if (done) return;
+      const t = norm(text); box.clear(); box.focus();
+      if (!t) return;
+      const names = k => [c.rows[k].t, ...(c.rows[k].a || [])];
+      const hit = k => { const j = judge(text, names(k)); return j === "exact" || (j === "close" && !known.has(t) && names(k).some(a => marks(a) === marks(text))); };
+      const k = c.rows.findIndex((_, i) => !found[i] && hit(i));
+      if (k < 0 && c.rows.some((_, i) => found[i] && hit(i))) { api.feedback(false, "Already found"); return; }
+      if (k < 0 && tried.has(t)) { api.feedback(false, "Already tried"); return; }
+      if (k >= 0) {
+        found[k] = true; if (open === k) open = -1;
+        sfx("good"); api.feedback(true, `#${rank(k)} · +${worth(k)}`);
+        draw(); $(`.ch-row[data-k="${k}"]`, listEl)?.classList.add("pop-in");
+        if (count() === 5) end(true);
+        return;
+      }
+      tried.add(t); wrong.push(text.trim()); misses++;
+      sfx("bad"); api.feedback(false, "Not on this chart");
+      draw();
+      const hudMiss = host.querySelector('[data-hud="miss"]'); hudMiss?.classList.remove("shake"); void hudMiss?.offsetWidth; hudMiss?.classList.add("shake");
+      if (misses >= MAX_MISS) end(false);
+    };
+    const start = d => {
+      const all = d[p.kind]; c = all[p.i % all.length];
+      c.rows.forEach(() => { found.push(false); used.push(new Set()); });
+      const extra = FILM ? [...D.FILMS.map(f => f.title), ...POSTERS.map(x => x.title.replace(/\s*\(\d{4}\)$/, ""))]
+        : [...D.VIDEO_GAMES.map(g => g.title), ...COVERS.map(g => g.answer)];
+      const pool = [...new Set([...(d.names?.[p.kind] || []), ...extra])].sort((a, b) => a.localeCompare(b)); // alphabetical, so order gives nothing away
+      known = new Set(pool.map(norm));
+      const what = FILM ? `${c.k === "US" ? "North American" : "Worldwide"} box office` : "Best-reviewed games";
+      host.innerHTML = `${hud([["Found", "0/5", "found"], ["Misses left", MAX_MISS, "miss"], ["Points", 0, "pts"]])}
+        <div class="ch"><div class="ch-head"><b>${c.y}</b><span>${what}<small>${c.part ? "Numbers 6–10" : "The top 5"}</small></span></div>
+        <p class="ch-legend"><span>#</span><span>${FILM ? "Gross · Distributor" : "Metascore · Platforms · Publisher"}</span><span>Worth</span></p>
+        <ol class="ch-list"></ol>
+        ${answerBox(FILM ? `Any film from ${c.y}…` : `Any game from ${c.y}…`)}
+        <div class="ch-wrong" aria-label="Wrong guesses"></div>
+        <div class="ch-actions"><p class="muted ch-tip">Tap a row for hints.</p><button class="btn ghost small" type="button" data-bank>Stop and bank my points</button></div></div>`;
+      listEl = $(".ch-list", host);
+      box = wireAnswer(host, { pool, accept: () => "none", onGuess: guess });
+      listEl.addEventListener("click", e => {
+        const row = e.target.closest(".ch-row"); if (done || !row) return;
+        const k = +row.dataset.k, hb = e.target.closest("[data-hint]");
+        if (hb) { used[k].add(hb.dataset.hint); sfx("tap"); draw(); return; }
+        if (e.target.closest(".ch-top") && !found[k]) { open = open === k ? -1 : k; sfx("tap"); draw(); }
+      });
+      $("[data-bank]", host).addEventListener("click", e => {
+        if (done) return;
+        if (!banking) { banking = true; e.target.textContent = `Bank ${got() + bonus()} points? Tap again`; return; }
+        end(false);
+      });
+      draw(); box.focus();
+    };
+    const load = () => {
+      host.innerHTML = `<p class="ch-loading muted">Loading the chart…</p>`;
+      loadCharts().then(d => { if (alive) start(d); }).catch(() => {
+        if (!alive) return;
+        host.innerHTML = `<div class="ch-loading"><p>Couldn't load the chart. Check your connection and try again.</p><button class="btn primary" type="button" data-retry>Try again</button></div>`;
+        $("[data-retry]", host).addEventListener("click", load);
+      });
+    };
+    load();
+    return () => { alive = false; };
   }
 };
 
 export const ALL_GAMES = GAMES;
-const inPlay = (g, dayNum) => !g.since || dayNum >= dayNumber(g.since);
+// since: joins the daily stack that day. until: leaves it that day (it stays in Unlimited).
+const inPlay = (g, dayNum) => (!g.since || dayNum >= dayNumber(g.since)) && (!g.until || dayNum < dayNumber(g.until));
 export const GAME = Object.fromEntries(GAMES.map(g => [g.id, g]));
 
 // The daily lineup: one game from each category, rotating so a category never
 // repeats the same game two days running, plus one random "double points" game.
+// From the day the December games joined, two categories rotate one step on, so that
+// day didn't repeat the day before's game. Past days are untouched.
+const ROTATE = { from: MORE_GAMES_FROM, by: { games: 1, words: 1 } };
 export function lineupFor(key, dayNum) {
   const picks = CATEGORIES.map(cat => {
     // Each category cycles through all its games in a shuffled order. When a new
     // cycle would start with the game that ended the last one, its first two swap
     // (every category has 3+ games, so a cycle's last game never moves).
     const games = GAMES.filter(g => g.cat === cat.id && inPlay(g, dayNum)), len = games.length;
+    const d = dayNum + (dayNum >= dayNumber(ROTATE.from) ? ROTATE.by[cat.id] || 0 : 0);
     const raw = cycle => shuffle(rng(`lineup|${cat.id}|${cycle}`), games);
-    const cycle = Math.floor(dayNum / len), order = raw(cycle);
+    const cycle = Math.floor(d / len), order = raw(cycle);
     if (order[0] === raw(cycle - 1)[len - 1]) [order[0], order[1]] = [order[1], order[0]];
-    return order[dayNum % len].id;
+    return order[d % len].id;
   });
   const r = rng(`order|${key}`);
   const order = shuffle(r, picks);
@@ -1649,5 +2274,5 @@ export function puzzleFor(gameId, seed) {
   const daily = /^\d{4}-\d{2}-\d{2}$/.test(seed);
   const len = GAMES.filter(x => x.cat === g.cat && (!daily || inPlay(x, dayNumber(seed)))).length;
   const n = daily ? Math.floor(dayNumber(seed) / len) : Math.floor(rng(`deal|${seed}`)() * 1e6);
-  return g.build(r, dealer(gameId, n));
+  return g.build(r, dealer(gameId, n), { day: daily ? seed : null });
 }
