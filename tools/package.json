@@ -1,0 +1,10 @@
+{
+  "name": "daily-stack-tools",
+  "private": true,
+  "type": "module",
+  "description": "Build and test scripts for the Daily Stack website (the site itself is ../WebApp and has no build step)",
+  "devDependencies": {
+    "playwright-core": "*",
+    "topojson-client": "*"
+  }
+}

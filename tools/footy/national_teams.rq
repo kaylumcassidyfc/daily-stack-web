@@ -1,0 +1,12 @@
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+SELECT ?team ?label ?links ?iso WHERE {
+  ?team wdt:P31 wd:Q135408445 ; rdfs:label ?label ; wikibase:sitelinks ?links .
+  FILTER(LANG(?label) = "en")
+  OPTIONAL { ?team wdt:P1532 ?country . ?country wdt:P297 ?iso }
+  OPTIONAL { ?team wdt:P17 ?c2 . ?c2 wdt:P297 ?iso2 }
+  FILTER(?links >= 50)
+}
+ORDER BY DESC(?links)
