@@ -47,6 +47,10 @@ Play: https://kaylumcassidyfc.github.io/daily-stack-web/
   described below.
 - **Unlimited mode** to replay any game with new puzzles, plus a 30-day archive,
   streaks, stats, light and dark themes, and sound effects.
+- **Trophies.** 18 to collect on the Stats page (full stacks, perfect scores,
+  streaks, Legendary answers, trying every game and more), each with a
+  progress bar. They count everything played before they existed, and a new
+  one pops up as soon as it's earned.
 - **Ad and sponsor slots** that never cover a game: on the home page and on
   the results screen after each game.
 

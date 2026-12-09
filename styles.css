@@ -999,3 +999,17 @@ main { width: min(100%, 1240px); margin: 0 auto; padding: 0 max(16px, 3vw) 40px;
   .ch-clues, .ch-hints { padding-left: 12px; }
   .ch-clues div { grid-template-columns: 70px minmax(0, 1fr); }
 }
+
+/* ---------- Trophies (Stats page) ---------- */
+.trophy-count { margin-left: 6px; color: var(--muted); font: 700 15px var(--body); }
+.trophies { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+.trophy { display: grid; align-content: start; justify-items: center; gap: 3px; padding: 12px 10px; border: 2.5px solid var(--ink); border-radius: 16px; background: var(--card); text-align: center; box-shadow: 0 3px 0 var(--ink); }
+.trophy.got { background: color-mix(in srgb, var(--yolk) 38%, var(--card)); }
+.trophy .ico { font-size: 30px; line-height: 1.15; }
+.trophy:not(.got) .ico { filter: grayscale(1); opacity: .4; }
+.trophy strong { font: 600 16px/1.15 var(--display); }
+.trophy small { color: var(--muted); font-size: 13px; line-height: 1.3; }
+.trophy .tick { margin-top: 3px; padding: 1px 8px; border-radius: 99px; background: var(--good); color: #fff; font: 700 11px var(--display); text-transform: uppercase; letter-spacing: .05em; }
+.trophy .prog { width: 100%; height: 7px; margin-top: 5px; border-radius: 99px; background: var(--soft); overflow: hidden; }
+.trophy .prog i { display: block; height: 100%; border-radius: 99px; background: var(--brand); }
+.trophy .prog-n { color: var(--muted); font: 700 12px var(--body); }

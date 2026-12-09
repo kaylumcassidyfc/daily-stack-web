@@ -4,7 +4,7 @@ Everything needed to keep working on the Daily Stack website without the chat it
 was built in. Read this first, then `README.md` (owner-facing setup: ads,
 sponsors, live leagues, credits).
 
-Last updated: 9 December 2026 (site version: service-worker cache `daily-stack-v13`).
+Last updated: 9 December 2026 (site version: service-worker cache `daily-stack-v14`).
 
 ## 1. What it is
 
@@ -32,7 +32,7 @@ static, installable web app (PWA) with no server and no build step.
 - **Other pages and features:**
   - leagues by invite link, with optional live tables through Supabase;
   - a 30-day archive (`#archive`);
-  - stats and streaks (`#stats`);
+  - stats, streaks and 18 trophies (`#stats`);
   - settings, with theme and sound (`#settings`);
   - WhatsApp-first sharing.
 - **Making money:** ad slots (Google AdSense, not set up yet, so house
@@ -99,7 +99,7 @@ and caches.
 | `js/footy.js`, `js/footy-index.js`, `data/footy.json` | The Footy Grid (players file loads only when the grid opens) |
 | `js/leagues.js`, `setup/leagues.sql` | Leagues: scores travel inside invite links; optional Supabase live sync |
 | `js/ads.js`, `js/config.js` | Ad and sponsor slots; owner settings |
-| `service-worker.js` | Offline cache. **`CACHE` must be bumped on every publish** (currently `daily-stack-v13`) |
+| `service-worker.js` | Offline cache. **`CACHE` must be bumped on every publish** (currently `daily-stack-v14`) |
 | `manifest.webmanifest`, icons, `og.png` | Install-as-app and link previews |
 
 ### Saved data
@@ -110,11 +110,19 @@ Accounts don't exist. The saved state is shaped like this:
 ```
 { v:2, me:{id,name,avatar}, prefs:{theme,sound}, days:{ "YYYY-MM-DD": { games:{ gameId:{s,…} } … } },
   leagues:[…], practice:{ gameId:{best,plays} }, journeys:{ day:{…} }, trips:{plays,best,seen},
-  footy:{ day:{g,c,left,done,s,v} }, kicks:{plays,best}, legacy:[…], seenIntro }
+  footy:{ day:{g,c,left,done,s,v} }, kicks:{plays,best}, trophies:[ids announced] | null, legacy:[…], seenIntro }
 ```
 
 `load()` fills in any missing keys from `fresh()`, so new features can add
 top-level keys safely.
+
+**Trophies** (`TROPHIES` in `app.js`) are worked out from this saved data by
+`trophyFacts()`, so they count play from before they existed. `state.trophies`
+only lists the ones already announced: it starts as `null`, and the first check
+fills it silently, so a returning player isn't flooded with toasts. After that,
+`checkTrophies()` (run after each game, on every page, and when the Journey or
+Footy Grid saves) toasts any new one. To add a trophy, add a fact to
+`trophyFacts()` and a row to `TROPHIES`.
 
 ### The daily lineup (keep it stable)
 
@@ -311,6 +319,7 @@ tests from `WebTools/tests/`. Screenshots go to `WebTools/tests/shots/`.
 | `node pages.mjs` | Every page in light and dark, plus privacy.html; checks for console errors |
 | `node new_games.mjs` | Border Hop, Pin Drop, Grid Lock, No Vowels |
 | `node puzzles_test.mjs` | Crowns and Number Trail |
+| `node trophies.mjs [dark]` | Trophies: a new player, a returning player (no toast flood), a fresh unlock (one toast) |
 | `node more_games.mjs [phone\|desk\|both] [dark]` | Box Office Top 5, Critics' Top 5, Sorted, Sum Thing, Theme Hunt, Pattern Pulse (typed) and Album Run, played as daily games with the browser clock set to a day that has them; also checks Chrome and Node deal identical puzzles |
 | `node footy_test.mjs` | Footy Grid on phone and desktop, dark mode |
 | `node journey_open.mjs phone "#journey" dark` | Plays a whole Journey (arguments: device, hash, theme) |
@@ -393,6 +402,8 @@ publishing goes through the GitHub API with the logged-in `gh` CLI:
   - fixes: a duplicated block in `ENGINES` had replaced the typed quiz with the
     old one; Sorted dealt different puzzles in different browsers (`r()` in a
     sort comparator); `flow.mjs` and `live_check.mjs` shadowed `URL`.
+- **v14 (9 December 2026):** 18 trophies on the Stats page, with progress
+  bars and an unlock toast.
 
 ## 9. In progress / next (as of 9 December 2026)
 
@@ -403,12 +414,10 @@ boxofficega.me. v13 delivers the games plan (see §8).
 
 Still to do, in order:
 
-1. **Trophies and achievements** on the Stats page, worked out from saved
-   state (no new storage needed): first stack, full stack, perfect scores,
-   streaks, star-game 100s, Journey Legendary answers, a full Footy Grid,
-   trying every game in Unlimited.
-2. **Custom domain** (owner to buy one), then AdSense.
-3. **More chart data** (see "Frozen order" in §3 before touching it).
-4. Review each older game's content pools for freshness as they run low.
+1. **Custom domain** (owner to buy one), then AdSense.
+2. **More chart data** (see "Frozen order" in §3 before touching it).
+3. Review each older game's content pools for freshness as they run low.
+4. Ideas not started: a weekly "Sunday special" bigger puzzle; trophies in
+   league tables; a share card image for the day.
 
 Update this section when items are done.

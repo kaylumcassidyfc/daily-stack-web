@@ -1,4 +1,4 @@
-const CACHE = "daily-stack-v13";
+const CACHE = "daily-stack-v14";
 const CORE = ["./", "./index.html", "./styles.css", "./privacy.html", "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-192.png", "./icon-512.png",
   "./fonts/fredoka.woff2", "./fonts/nunito.woff2",
   "./js/app.js", "./js/games.js", "./js/journey.js", "./js/journey-index.js", "./js/footy.js", "./js/footy-index.js", "./js/world.js", "./js/data.js", "./js/art.js", "./js/util.js", "./js/leagues.js", "./js/ads.js", "./js/config.js", "./js/wordbank.js", "./js/charts-index.js"];

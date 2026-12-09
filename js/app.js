@@ -23,7 +23,7 @@ const ICON = {
 
 // ---------------- state ----------------
 function fresh() {
-  return { v: 2, me: { id: randomId(12), name: "", avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)] }, prefs: { theme: "auto", sound: true }, days: {}, legacy: [], leagues: [], practice: {}, journeys: {}, trips: { plays: 0, best: 0, seen: [] }, footy: {}, kicks: { plays: 0, best: 0 }, seenIntro: false };
+  return { v: 2, me: { id: randomId(12), name: "", avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)] }, prefs: { theme: "auto", sound: true }, days: {}, legacy: [], leagues: [], practice: {}, journeys: {}, trips: { plays: 0, best: 0, seen: [] }, footy: {}, kicks: { plays: 0, best: 0 }, trophies: null, seenIntro: false };
 }
 function load() {
   let s = null;
@@ -70,6 +70,63 @@ function bestStreak() {
 }
 const myLeagues = () => state.leagues;
 
+// ---------------- trophies ----------------
+// Worked out from saved scores, so they count everything played before they existed.
+// state.trophies only remembers which ones were already announced.
+function trophyFacts() {
+  const recs = Object.entries(state.days).flatMap(([day, d]) => Object.entries(d.games || {}).map(([gid, r]) => ({ day, gid, ...r }))).filter(r => !r.gaveUp);
+  const days = Object.keys(state.days);
+  const practiced = Object.entries(state.practice).filter(([, p]) => p.plays > 0);
+  const cats = new Set([...recs.filter(r => r.s >= 80).map(r => GAME[r.gid]?.cat), ...practiced.filter(([, p]) => p.best >= 80).map(([gid]) => GAME[gid]?.cat)].filter(Boolean));
+  const journeys = Object.values(state.journeys || {}), grids = Object.values(state.footy || {});
+  const CHARTS = ["box-office-chart", "critics-chart"];
+  return {
+    played: recs.length,
+    full: days.filter(d => dayDone(d) === 8).length,
+    bestDay: Math.max(0, ...days.map(dayTotal)),
+    perfect: recs.some(r => r.s >= 100),
+    star: recs.some(r => r.s >= 100 && lineup(r.day).star === r.gid),
+    streak: bestStreak(),
+    cats: cats.size,
+    tried: new Set([...recs.map(r => r.gid), ...practiced.map(([gid]) => gid)].filter(gid => GAME[gid])).size,
+    journeys: journeys.filter(j => j.done).length,
+    legend: journeys.some(j => j.a?.some(x => x.t === 4)) || grids.some(g => g.c?.some(x => x?.t === 4)),
+    grid: grids.some(g => g.c?.every(Boolean)),
+    chart: recs.some(r => CHARTS.includes(r.gid) && r.s >= 90) || CHARTS.some(gid => state.practice[gid]?.best >= 90),
+    leagues: state.leagues.length
+  };
+}
+// [id, icon, name, how to get it, facts => [have, need]]
+const TROPHIES = [
+  ["first", "🧱", "First block", "Finish a daily game", f => [Math.min(f.played, 1), 1]],
+  ["full", "🏗️", "Full stack", "Play all eight games in one day", f => [Math.min(f.full, 1), 1]],
+  ["ten", "🗼", "Tower block", "Finish ten full stacks", f => [f.full, 10]],
+  ["perfect", "💯", "Flawless", "Score 100 in a daily game", f => [+f.perfect, 1]],
+  ["star", "⭐", "Star turn", "Score 100 on the double-points game", f => [+f.star, 1]],
+  ["big", "🔥", "Big day", "Score 700 in one day", f => [f.bestDay, 700]],
+  ["huge", "🚀", "Sky high", "Score 800 in one day", f => [f.bestDay, 800]],
+  ["s3", "📅", "Hat-trick", "Play three days in a row", f => [f.streak, 3]],
+  ["s7", "🗓️", "Week in", "Play seven days in a row", f => [f.streak, 7]],
+  ["s30", "🏆", "Month of stacks", "Play thirty days in a row", f => [f.streak, 30]],
+  ["cats", "🎯", "All-rounder", "Score 80+ in every category", f => [f.cats, 8]],
+  ["taster", "🎲", "Taster menu", "Try 20 different games", f => [f.tried, 20]],
+  ["every", "🧩", "Completionist", "Play every game at least once", f => [f.tried, ALL_GAMES.length]],
+  ["roads", "🚗", "Road tripper", "Finish five Daily Journeys", f => [f.journeys, 5]],
+  ["legend", "🟠", "Legend", "Give a Legendary answer in the Journey or Footy Grid", f => [+f.legend, 1]],
+  ["grid", "⚽", "Full grid", "Fill all nine Footy Grid squares", f => [+f.grid, 1]],
+  ["chart", "🎬", "Chart topper", "Score 90+ in Box Office Top 5 or Critics' Top 5", f => [+f.chart, 1]],
+  ["squad", "🤝", "Squad goals", "Start or join a league", f => [Math.min(f.leagues, 1), 1]]
+];
+const trophyState = () => { const f = trophyFacts(); return TROPHIES.map(([id, icon, name, how, test]) => { const [have, need] = test(f); return { id, icon, name, how, have: Math.min(have, need), need, got: have >= need }; }); };
+function checkTrophies() {
+  const got = trophyState().filter(t => t.got);
+  if (!state.trophies) { state.trophies = got.map(t => t.id); save(); return; }
+  const fresh = got.filter(t => !state.trophies.includes(t.id));
+  if (!fresh.length) return;
+  state.trophies.push(...fresh.map(t => t.id)); save();
+  setTimeout(() => toast(`${fresh[0].icon} Trophy unlocked: ${fresh[0].name}${fresh.length > 1 ? ` (+${fresh.length - 1} more)` : ""}`), 1300);
+}
+
 // ---------------- shell ----------------
 const main = $("#main"), dialog = $("#game"), body = $("#game-body"), sheet = $("#sheet");
 function applyTheme() {
@@ -93,6 +150,7 @@ function render() {
   const tab = { day: "today", archive: "today", league: "leagues", join: "leagues", trip: "journey", kickabout: "footy" }[r.name] || r.name;
   $$("[data-tab]").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
   $("#streak-chip").textContent = streak();
+  checkTrophies();
   if (r.name === "join") return renderJoin(r.code);
   if (r.name === "league") return renderLeague(r.id);
   if (r.name === "day") return r.day < today() ? renderDay(r.day, true) : (location.hash = "today");
@@ -100,7 +158,7 @@ function render() {
   fillAds(main);
 }
 const busy = () => session?.playing || journeyBusy();
-const journeyCtx = { state: () => state, save: () => save(), today, toast: m => toast(m), share: (text, url, title) => share(text, url, title), siteUrl: CONFIG.siteUrl, adSlot, fillAds, countdown: countdownText };
+const journeyCtx = { state: () => state, save: () => { save(); checkTrophies(); }, today, toast: m => toast(m), share: (text, url, title) => share(text, url, title), siteUrl: CONFIG.siteUrl, adSlot, fillAds, countdown: countdownText };
 const go = hash => { if (location.hash === `#${hash}`) render(); else location.hash = hash; window.scrollTo({ top: 0, behavior: "instant" }); };
 
 // ---------------- home / a day's stack ----------------
@@ -235,7 +293,7 @@ function finish(score, lines = [], extra = null) {
     (state.days[day] ||= { games: {} }).games[gid] = rec;
     if (mode === "daily") syncLeagues(day);
   }
-  save();
+  save(); checkTrophies();
   showResult(score, lines, { ...extra, personalBest });
 }
 function verdict(s) { return s >= 100 ? "Flawless." : s >= 85 ? "Brilliant." : s >= 65 ? "Solid stuff." : s >= 45 ? "Not bad at all." : s >= 20 ? "A tough one." : "Tomorrow's another stack."; }
@@ -532,6 +590,8 @@ function renderStats() {
       <div><b>${journeyStreak(state, t)}</b><span>Journey streak</span></div><div><b>${visited(state).length}</b><span>Countries visited</span></div>
       <div><b>${footyStreak(state, t)}</b><span>Footy Grid streak</span></div><div><b>${footyPlayed(state)}</b><span>Grids finished</span></div>
     </section>
+    ${(() => { const ts = trophyState(), n = ts.filter(t => t.got).length; return `<section class="card"><h2>Trophies <small class="trophy-count">${n} of ${ts.length}</small></h2>
+      <ul class="trophies">${ts.map(t => `<li class="trophy ${t.got ? "got" : ""}"><span class="ico" aria-hidden="true">${t.icon}</span><strong>${esc(t.name)}</strong><small>${esc(t.how)}</small>${t.got ? `<span class="tick">Unlocked</span>` : t.need > 1 ? `<span class="prog" role="img" aria-label="${t.have} of ${t.need}"><i style="width:${Math.round(t.have / t.need * 100)}%"></i></span><span class="prog-n">${t.have.toLocaleString("en-IE")} / ${t.need.toLocaleString("en-IE")}</span>` : ""}</li>`).join("")}</ul></section>`; })()}
     <section class="card"><h2>Last 14 days</h2><div class="bars">${last.map(d => { const v = dayTotal(d); return `<div class="bar" title="${esc(niceDate(d, { day: "numeric", month: "short" }))}: ${v}"><span style="height:${Math.max(2, v / MAX * 100)}%"></span><small>${keyDay(d)}</small></div>`; }).join("")}</div></section>
     <section class="card"><h2>By category</h2><ul class="cat-bars">${catAvg.map(({ c, n, avg: a }) => `<li style="--c:${c.color}"><span>${esc(c.name)}</span><span class="track"><i style="width:${a}%"></i></span><b>${n ? a : "–"}</b></li>`).join("")}</ul><p class="note">Average score out of 100 per game in each category.</p></section>`;
 }

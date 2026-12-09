@@ -34,7 +34,7 @@ TOOLS = [
     "footy/make_lists.py", "footy/fetch.py", "footy/build_footy.py", "footy/national_teams.rq",
     "tests/smoke.mjs", "tests/lineups.mjs", "tests/flow.mjs", "tests/play.mjs", "tests/pages.mjs",
     "tests/new_games.mjs", "tests/footy_test.mjs", "tests/puzzles_test.mjs", "tests/journey_open.mjs",
-    "tests/sw_check.mjs", "tests/live_check.mjs", "tests/review_shots.mjs", "tests/more_games.mjs",
+    "tests/sw_check.mjs", "tests/live_check.mjs", "tests/review_shots.mjs", "tests/more_games.mjs", "tests/trophies.mjs",
     "charts/wiki.py", "charts/tables.py", "charts/build_charts.py", "charts/finalize.py",
     "wordbank/also.py",
 ]
